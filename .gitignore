@@ -1,0 +1,16 @@
+# python 
+
+.hatch/
+.ruff_cache/
+*.pyc
+*.whl
+__pychache__
+
+
+*.csv
+*.parquet
+*.png
+
+**.venv
+**cvenv
+**venv

@@ -1,0 +1,197 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "energy-trading"
+dynamic = ["version"]
+description = ''
+readme = "README.md"
+requires-python = "==3.11"
+license = "MIT"
+keywords = []
+authors = [
+  { name = "Niclas Mettenleiter", email = "niclas@mettenleiter.com" },
+]
+classifiers = [
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: Implementation :: CPython",
+  "Programming Language :: Python :: Implementation :: PyPy",
+]
+dependencies = [
+  "matplotlib",
+  "pandas",
+  "numpy",
+  "polars",
+  "notebook",
+  "fastparquet",
+
+  "entsoe-py", # data api client
+  "statsforecast==1.7.0",
+  "mlforecast",
+  "xgboost",
+  "scipy",
+  "cvxpy",
+  "highspy",
+  "ruff",
+  "pyoptinterface[highs]",
+  "pytest",
+  "scikit-learn"
+]
+
+
+[tool.hatch.version]
+path = "src/energy_trading/__about__.py"
+
+
+[tool.hatch.envs.default.scripts]
+# Linting and formatting shortcuts
+lint = "hatch run hatch-static-analysis:lint {args:.}"
+fix = "hatch run hatch-static-analysis:fix {args:.}"
+format = "hatch run hatch-static-analysis:format {args:.}"
+format-check = "hatch run hatch-static-analysis:format-check {args:.}"
+type-check = "hatch run hatch-static-analysis:type-check {args:src/energy_trading tests}"
+check = "hatch run hatch-static-analysis:check {args:.}"
+
+[tool.hatch.envs.default]
+python = "3.11"
+path = ".venv"
+skip-install = false
+dependencies = [
+  "pandas",
+  "numpy",
+  "polars",
+  "notebook",
+  "fastparquet",
+  "flaml", #automl
+  "seaborn", # visualization
+  "entsoe-py", # data api client
+  "cvxpy",
+  "highspy",
+  "ruff",
+  "pyoptinterface[highs]",
+  "statsforecast",
+  "notebook",
+  "scikit-learn",
+  "pytest",
+  "notebook"
+]
+
+
+
+[tool.hatch.envs.hatch-static-analysis]
+dependencies = [
+  "ruff==0.8.4",
+  "pyrefly>=0.1.0",
+]
+
+[tool.hatch.envs.hatch-static-analysis.scripts]
+# Formatting
+format = "ruff format {args:.}"
+format-check = "ruff format --check {args:.}"
+
+# Linting
+lint = "ruff check {args:.}"
+lint-fix = "ruff check --fix {args:.}"
+
+# Type checking
+type-check = "pyrefly check {args:src/energy_trading tests}"
+
+# Run all checks
+check = [
+  "format-check",
+  "lint",
+  "type-check",
+]
+
+# Format and fix all issues
+fix = [
+  "format",
+  "lint-fix",
+]
+
+# Ruff configuration
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.format]
+preview = true
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+
+[tool.ruff.lint]
+select = [
+  "E",     # pycodestyle errors
+  "W",     # pycodestyle warnings
+  "F",     # pyflakes
+  "I",     # isort
+  "N",     # pep8-naming
+  "UP",    # pyupgrade
+  "B",     # flake8-bugbear
+  "C4",    # flake8-comprehensions
+  "SIM",   # flake8-simplify
+  "ARG",   # flake8-unused-arguments
+  "PTH",   # flake8-use-pathlib
+  "RET",   # flake8-return
+  "TRY",   # tryceratops
+  "PL",    # pylint
+  "PERF",  # perflint
+  "RUF",   # ruff-specific rules
+]
+ignore = [
+  "E501",    # line too long (handled by formatter)
+  "PLR0913", # too many arguments
+  "PLR2004", # magic value in comparison
+  "TRY003",  # avoid specifying long messages outside exception class
+]
+fixable = ["ALL"]
+unfixable = []
+
+[tool.ruff.lint.isort]
+known-first-party = ["energy_trading"]
+combine-as-imports = true
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = [
+  "S101",    # allow assert in tests
+  "ARG",     # allow unused arguments in tests
+  "PLR2004", # allow magic values in tests
+]
+"__init__.py" = [
+  "F401",    # allow unused imports in __init__.py
+]
+
+# Pyrefly configuration
+[tool.pyrefly]
+include = ["src", "tests"]
+exclude = [
+  ".venv",
+  "venv",
+  "cvenv",
+  "dist",
+]
+python-version = "3.11"
+type-checking-mode = "standard"  # can be "off", "basic", "standard", or "strict"
+
+[tool.coverage.run]
+source_pkgs = ["energy_trading", "tests"]
+branch = true
+parallel = true
+omit = [
+  "src/energy_trading/__about__.py",
+]
+
+[tool.coverage.paths]
+energy_trading = ["src/energy_trading", "*/energy-trading/src/energy_trading"]
+tests = ["tests", "*/energy-trading/tests"]
+
+[tool.coverage.report]
+exclude_lines = [
+  "no cov",
+  "if __name__ == .__main__.:",
+  "if TYPE_CHECKING:",
+]

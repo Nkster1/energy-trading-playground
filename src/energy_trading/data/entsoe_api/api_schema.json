@@ -1,0 +1,171 @@
+{
+  "api_info": {
+    "name": "entsoe-py Pandas API",
+    "version": "0.5.11",
+    "description": "A structured documentation of the EntsoePandasClient methods for machine-readable use and LLM integration."
+  },
+  "country_codes": {
+    "description": "A mapping of 2-letter country codes to their corresponding ENTSO-E domain names. This is the definitive list of valid codes for parameters like 'country_code', 'country_code_from', and 'country_code_to'.",
+    "codes": {
+      "AL": "Albania", "AT": "Austria", "BA": "Bosnia Herzegovina", "BE": "Belgium", "BG": "Bulgaria", "BY": "Belarus", "CH": "Switzerland", "CY": "Cyprus", "CZ": "Czech Republic", "DE": "Germany", "DE_AT_LU": "Germany-Austria-Luxembourg", "DE_LU": "Germany-Luxembourg", "DK": "Denmark", "EE": "Estonia", "ES": "Spain", "FI": "Finland", "FR": "France", "GB": "United Kingdom", "GB_NIR": "Northern Ireland", "GR": "Greece", "HR": "Croatia", "HU": "Hungary", "IE": "Ireland", "IT": "Italy", "IT_BRNN": "Italy (Brindisi)", "IT_CNOR": "Italy (Centre-North)", "IT_CSUD": "Italy (Centre-South)", "IT_FOGN": "Italy (Foggia)", "IT_GR": "Italy-Greece", "IT_NORD": "Italy (North)", "IT_PRGP": "Italy (Priolo)", "IT_ROSN": "Italy (Rossano)", "IT_SARD": "Italy (Sardinia)", "IT_SICI": "Italy (Sicily)", "IT_SUD": "Italy (South)", "LT": "Lithuania", "LU": "Luxembourg", "LV": "Latvia", "MD": "Moldova", "ME": "Montenegro", "MK": "Macedonia", "MT": "Malta", "NL": "Netherlands", "NO": "Norway", "PL": "Poland", "PT": "Portugal", "RO": "Romania", "RS": "Serbia", "RU": "Russia", "RU_KGD": "Russia (Kaliningrad)", "SE": "Sweden", "SI": "Slovenia", "SK": "Slovakia", "TR": "Turkey", "UA": "Ukraine", "UA_IPS": "Ukraine (IPS)", "XK": "Kosovo"
+    }
+  },
+  "functions": [
+    {
+      "name": "query_day_ahead_prices", "description": "Fetches day-ahead electricity prices.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.Series", "description": "Prices for each market time unit.", "dtype": "float", "units": "EUR/MWh"}
+    },
+    {
+      "name": "query_aggregated_bids", "description": "Queries aggregated bids.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "process_type", "type": "str"}],
+      "returns": {"type": "pandas.Series", "description": "Aggregated bid quantities.", "dtype": "float", "units": "MW"}
+    },
+    {
+      "name": "query_net_position", "description": "Fetches the net position of a country (imports - exports).", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "dayahead", "type": "bool", "optional": true}],
+      "returns": {"type": "pandas.Series", "description": "Net position for each time unit.", "dtype": "float", "units": "MW"}
+    },
+    {
+      "name": "query_crossborder_flows", "description": "Queries physical cross-border flows between two countries.", "parameters": [{"name": "country_code_from", "type": "str"}, {"name": "country_code_to", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.Series", "description": "Flow from the 'from' country to the 'to' country.", "dtype": "float", "units": "MW"}
+    },
+    {
+      "name": "query_scheduled_exchanges", "description": "Fetches scheduled commercial exchanges between two countries.", "parameters": [{"name": "country_code_from", "type": "str"}, {"name": "country_code_to", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "dayahead", "type": "bool", "optional": true}],
+      "returns": {"type": "pandas.Series", "description": "Scheduled exchange capacity.", "dtype": "float", "units": "MW"}
+    },
+    {
+      "name": "query_net_transfer_capacity_dayahead", "description": "Queries day-ahead net transfer capacity (NTC) between two countries.", "parameters": [{"name": "country_code_from", "type": "str"}, {"name": "country_code_to", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.Series", "description": "Day-ahead NTC.", "dtype": "float", "units": "MW"}
+    },
+    {
+      "name": "query_net_transfer_capacity_weekahead", "description": "Queries week-ahead net transfer capacity (NTC).", "parameters": [{"name": "country_code_from", "type": "str"}, {"name": "country_code_to", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.Series", "description": "Week-ahead NTC.", "dtype": "float", "units": "MW"}
+    },
+    {
+      "name": "query_net_transfer_capacity_monthahead", "description": "Queries month-ahead net transfer capacity (NTC).", "parameters": [{"name": "country_code_from", "type": "str"}, {"name": "country_code_to", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.Series", "description": "Month-ahead NTC.", "dtype": "float", "units": "MW"}
+    },
+    {
+      "name": "query_net_transfer_capacity_yearahead", "description": "Queries year-ahead net transfer capacity (NTC).", "parameters": [{"name": "country_code_from", "type": "str"}, {"name": "country_code_to", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.Series", "description": "Year-ahead NTC.", "dtype": "float", "units": "MW"}
+    },
+    {
+      "name": "query_intraday_offered_capacity", "description": "Queries offered capacity for the intraday market.", "parameters": [{"name": "country_code_from", "type": "str"}, {"name": "country_code_to", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "implicit", "type": "bool", "optional": true}],
+      "returns": {"type": "pandas.Series", "description": "Intraday offered capacity.", "dtype": "float", "units": "MW"}
+    },
+    {
+      "name": "query_offered_capacity", "description": "Queries offered capacity for a specific market agreement type.", "parameters": [{"name": "country_code_from", "type": "str"}, {"name": "country_code_to", "type": "str"}, {"name": "contract_marketagreement_type", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "implicit", "type": "bool", "optional": true}],
+      "returns": {"type": "pandas.Series", "description": "Offered capacity for the specified contract type.", "dtype": "float", "units": "MW"}
+    },
+    {
+      "name": "query_aggregate_water_reservoirs_and_hydro_storage", "description": "Fetches aggregated water reservoir and hydro storage levels.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.Series", "description": "Hydro storage levels.", "dtype": "float", "units": "MWh"}
+    },
+    {
+      "name": "query_load", "description": "Fetches actual total load (consumption).", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.DataFrame", "description": "A DataFrame with a single 'Actual Load' column.", "columns": [{"name": "Actual Load", "dtype": "float", "units": "MW"}]}
+    },
+    {
+      "name": "query_load_forecast", "description": "Fetches day-ahead total load forecast.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.DataFrame", "description": "A DataFrame with a single 'Forecasted Load' column.", "columns": [{"name": "Forecasted Load", "dtype": "float", "units": "MW"}]}
+    },
+    {
+      "name": "query_load_and_forecast", "description": "Fetches both actual and forecasted load.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.DataFrame", "description": "A DataFrame with 'Actual Load' and 'Forecasted Load' columns.", "columns": [{"name": "Actual Load", "dtype": "float", "units": "MW"}, {"name": "Forecasted Load", "dtype": "float", "units": "MW"}]}
+    },
+    {
+      "name": "query_generation_forecast", "description": "Fetches day-ahead generation forecast per production type.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame where each column is a forecasted generation type.", "columns": "Varies by country", "units": "MW"}
+    },
+    {
+      "name": "query_wind_and_solar_forecast", "description": "Fetches day-ahead wind and solar generation forecast.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "psr_type", "type": "str", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame with columns for 'Solar', 'Wind Onshore', and 'Wind Offshore' forecasts.", "columns": [{"name": "Solar", "dtype": "float", "units": "MW"}, {"name": "Wind Onshore", "dtype": "float", "units": "MW"}, {"name": "Wind Offshore", "dtype": "float", "units": "MW"}]}
+    },
+    {
+      "name": "query_intraday_wind_and_solar_forecast", "description": "Fetches intraday wind and solar generation forecast.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "psr_type", "type": "str", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame with intraday forecasts for 'Solar' and 'Wind' types.", "columns": "Varies", "units": "MW"}
+    },
+    {
+      "name": "query_generation",
+      "description": "Fetches actual aggregated generation per production type. Returns MultiIndex DataFrame with both 'Actual Aggregated' (generation) and 'Actual Consumption' (consumption) for each technology. Consumption data represents electricity consumed by power plants themselves, primarily for pumped-storage hydro facilities that pump water to upper reservoirs during low-demand periods (consuming power) and release it through turbines during high-demand periods (generating power). Most other generation types will have zero or negligible consumption values.",
+      "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "psr_type", "type": "str", "optional": true}],
+      "returns": {
+        "type": "pandas.DataFrame",
+        "description": "DataFrame with MultiIndex columns: (technology_name, aggregation_type). Aggregation types include 'Actual Aggregated' (gross generation output) and 'Actual Consumption' (electricity consumed by plants, mainly pumped-storage hydro).",
+        "columns": "Varies by country",
+        "units": "MW",
+        "notes": "Actual Aggregated = electricity produced (output to grid). Actual Consumption = electricity consumed by plants (input from grid, e.g., pumping water). For pumped hydro, both values are critical for understanding energy storage operations."
+      }
+    },
+    {
+      "name": "query_generation_per_plant", "description": "Fetches generation data for individual power plants.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "psr_type", "type": "str", "optional": true}, {"name": "include_eic", "type": "bool", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame where each column represents a power plant.", "columns": "Varies", "units": "MW"}
+    },
+    {
+      "name": "query_installed_generation_capacity", "description": "Fetches installed generation capacity per production type.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "psr_type", "type": "str", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame of installed capacity for each generation type.", "columns": "Varies", "units": "MW"}
+    },
+    {
+      "name": "query_installed_generation_capacity_per_unit", "description": "Fetches installed capacity for each individual generation unit.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "psr_type", "type": "str", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame of installed capacity for each generation unit.", "columns": "Varies", "units": "MW"}
+    },
+    {
+      "name": "query_activated_balancing_energy_prices", "description": "Fetches prices of activated balancing energy.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "process_type", "type": "str", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame containing prices for activated balancing energy.", "columns": "Varies", "units": "EUR/MWh"}
+    },
+    {
+      "name": "query_activated_balancing_energy", "description": "Fetches volumes of activated balancing energy.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "business_type", "type": "str"}, {"name": "psr_type", "type": "str", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame containing volumes of activated balancing energy.", "columns": "Varies", "units": "MW"}
+    },
+    {
+      "name": "query_imbalance_prices", "description": "Fetches imbalance prices.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "psr_type", "type": "str", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame containing imbalance prices.", "columns": "Varies", "units": "EUR/MWh"}
+    },
+    {
+      "name": "query_imbalance_volumes", "description": "Fetches imbalance volumes.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "psr_type", "type": "str", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame containing imbalance volumes.", "columns": "Varies", "units": "MW"}
+    },
+    {
+      "name": "query_contracted_reserve_prices", "description": "Fetches prices for contracted reserves.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "type_marketagreement_type", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "psr_type", "type": "str", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame with contracted reserve prices.", "columns": "Varies", "units": "EUR/MW"}
+    },
+    {
+      "name": "query_contracted_reserve_amount", "description": "Fetches the amount of contracted reserves.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "type_marketagreement_type", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "psr_type", "type": "str", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame with contracted reserve amounts.", "columns": "Varies", "units": "MW"}
+    },
+    {
+      "name": "query_unavailability_of_generation_units", "description": "Fetches unavailability of generation units.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "docstatus", "type": "str", "optional": true}, {"name": "periodstartupdate", "type": "pd.Timestamp", "optional": true}, {"name": "periodendupdate", "type": "pd.Timestamp", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "Detailed DataFrame of unavailability events for generation units.", "columns": [{"name": "start"}, {"name": "end"}, {"name": "resource_name"}, {"name": "available_capacity"}]}
+    },
+    {
+      "name": "query_unavailability_of_production_units", "description": "Fetches unavailability of production units.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "docstatus", "type": "str", "optional": true}, {"name": "periodstartupdate", "type": "pd.Timestamp", "optional": true}, {"name": "periodendupdate", "type": "pd.Timestamp", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "Detailed DataFrame of unavailability events for production units.", "columns": [{"name": "start"}, {"name": "end"}, {"name": "resource_name"}, {"name": "available_capacity"}]}
+    },
+    {
+      "name": "query_unavailability_transmission", "description": "Fetches unavailability of transmission infrastructure.", "parameters": [{"name": "country_code_from", "type": "str"}, {"name": "country_code_to", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "docstatus", "type": "str", "optional": true}, {"name": "periodstartupdate", "type": "pd.Timestamp", "optional": true}, {"name": "periodendupdate", "type": "pd.Timestamp", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame of unavailability events for transmission infrastructure.", "columns": [{"name": "start"}, {"name": "end"}, {"name": "resource_name"}, {"name": "available_capacity"}]}
+    },
+    {
+      "name": "query_withdrawn_unavailability_of_generation_units", "description": "Fetches withdrawn unavailability of generation units.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame of withdrawn unavailability events.", "columns": "Varies"}
+    },
+    {
+      "name": "query_unavailability_of_offshore_grid", "description": "Fetches unavailability of the offshore grid.", "parameters": [{"name": "area_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame of offshore grid unavailability.", "columns": "Varies"}
+    },
+    {
+      "name": "query_physical_crossborder_allborders", "description": "Fetches physical cross-border flows for all borders of a country.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "export", "type": "bool", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame where columns represent flows to/from neighboring countries.", "columns": "Varies", "units": "MW"}
+    },
+    {
+      "name": "query_import", "description": "Fetches total electricity imports for a country.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame where columns represent imports from neighboring countries.", "columns": "Varies", "units": "MW"}
+    },
+    {
+      "name": "query_generation_import", "description": "Fetches both generation and import data.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame combining generation types and import sources.", "columns": "Varies", "units": "MW"}
+    },
+    {
+      "name": "query_procured_balancing_capacity", "description": "Fetches procured balancing capacity.", "parameters": [{"name": "country_code", "type": "str"}, {"name": "process_type", "type": "str"}, {"name": "start", "type": "pd.Timestamp"}, {"name": "end", "type": "pd.Timestamp"}, {"name": "type_marketagreement_type", "type": "str", "optional": true}],
+      "returns": {"type": "pandas.DataFrame", "description": "DataFrame of procured balancing capacity.", "columns": "Varies", "units": "MW"}
+    }
+  ]
+}

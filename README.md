@@ -18,4 +18,4 @@ pip install energy-trading
 
 ## License
 
-`energy-trading` is distributed under the terms of the [MIT](https://spdx.org/licenses/MIT.html) license.
+`energy-trading` is distributed under the terms of the [GNU GPL v3](https://www.gnu.org/licenses/gpl-3.0.en.html) license.

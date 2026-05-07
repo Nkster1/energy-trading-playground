@@ -258,6 +258,7 @@ class VectorizedBatteryOptimizer:
         start_time = time.time()
 
         model = highs.Model()
+        model.set_raw_option_bool("output_flag", False)
 
         # Create variables
         self._create_variables(model)

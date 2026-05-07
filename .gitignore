@@ -5,11 +5,18 @@
 *.pyc
 *.whl
 __pychache__
+__pycache__/
+
+# local secrets
+.env
+.env.*
+!.env.example
 
 
 *.csv
 *.parquet
 *.png
+data/walk_forward_backtest/
 
 **.venv
 **cvenv

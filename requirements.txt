@@ -1,0 +1,25 @@
+# Local development/runtime dependencies.
+# Install with:
+#   .venv/bin/pip install -r requirements.txt
+
+-e .
+
+cvxpy
+entsoe-py
+fastparquet
+flaml
+highspy
+matplotlib
+mlforecast
+notebook
+numpy
+pandas
+polars
+pyoptinterface[highs]
+pytest
+ruff
+scikit-learn
+scipy
+seaborn
+statsforecast==1.7.0
+xgboost

@@ -16,6 +16,7 @@ __pycache__/
 *.csv
 *.parquet
 *.png
+!docs/**/*.png
 data/walk_forward_backtest/
 
 **.venv

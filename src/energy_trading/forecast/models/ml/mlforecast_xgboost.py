@@ -1,24 +1,23 @@
 """
 MLForecast-based XGBoost forecaster with Direct Multi-Step strategy.
 
-This is the CORRECT approach for multi-horizon forecasting:
-- Uses MLForecast library to handle ALL feature engineering
-- Trains H separate models (one per horizon) automatically
-- No manual implementation of lags/rolling features/temporal features needed
-- Prevents data leakage and error accumulation
+In Direct Multi-Step (DMS), H separate models are trained — one per forecast horizon.
+All lag features are anchored to the forecast origin (last known value), not to each
+target timestamp. This has an important consequence for lag design:
 
-MLForecast handles:
-1. Automatic lag feature creation
-2. Rolling statistics (mean, std, etc.)
-3. Date/time features
-4. Direct multi-step training (H models)
-5. Proper handling of exogenous variables
+  To capture "same hour yesterday" for horizon h, you need lag-(24-h), not lag-24.
+  Example: for h=6, lag-18 gives y[origin-18] = y[target-24] = same hour yesterday.
 
-This replaces the buggy custom implementation!
+Therefore lags must densely cover [1..24] so that for every h in [1..24], lag-(24-h)
+is present. The default lags=[1..24, 48, 72, 168] satisfy this for all 24 horizons.
+
+Date features use cyclic (sin/cos) encoding so XGBoost can learn across the hour-0/23
+and Monday/Sunday boundaries without treating 23 and 0 as maximally distant integers.
 """
 
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import polars as pl
 import xgboost as xgb
@@ -28,35 +27,47 @@ from mlforecast.lag_transforms import RollingMean, RollingStd
 from energy_trading.forecast.models.base import ForecastResult, IForecasterWithCovariates
 
 
+def _add_cyclic_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Add sin/cos cyclic encodings for hour-of-day and day-of-week."""
+    hour = df["ds"].dt.hour
+    dow = df["ds"].dt.dayofweek
+    df = df.copy()
+    df["hour_sin"] = np.sin(2 * np.pi * hour / 24)
+    df["hour_cos"] = np.cos(2 * np.pi * hour / 24)
+    df["dow_sin"] = np.sin(2 * np.pi * dow / 7)
+    df["dow_cos"] = np.cos(2 * np.pi * dow / 7)
+    return df
+
+
 class MLForecastXGBoost(IForecasterWithCovariates):
     """
     MLForecast-based Direct Multi-Step XGBoost forecaster.
 
-    This forecaster:
-    - Trains H separate XGBoost models (one per forecast horizon)
-    - Uses MLForecast for automatic feature engineering
-    - Supports exogenous variables (covariates)
-    - Prevents data leakage through proper Direct Multi-Step strategy
+    Two optional mechanisms address the variance-compression problem that causes
+    tree models to predict near the conditional mean and miss price spikes:
 
-    Example:
-        >>> forecaster = MLForecastXGBoost(
-        ...     quantity_name="price",
-        ...     max_horizon=24,
-        ...     freq="1h",
-        ...     lags=[1, 2, 3, 24, 168],
-        ...     covariate_names=["demand", "gen_wind"]
-        ... )
-        >>> forecaster.fit(train_df)
-        >>> result = forecaster.predict(horizon=24)
+    tail_weight_alpha (option 2 — tail weighting):
+        During fit, each training sample receives a weight proportional to how
+        far its target price deviates from the median:
+            w = 1 + alpha * |y - median(y)| / std(y)
+        Alpha=0 disables weighting (uniform). Alpha=3 gives spike hours ~4x weight.
+
+    xgb_params["objective"] = "reg:quantileerror" (option 1 — quantile loss):
+        Train at a high quantile (e.g. quantile_alpha=0.80) so the model learns
+        to predict the upper tail rather than the mean. The battery charges in
+        the hours predicted cheapest and discharges in the hours predicted most
+        expensive; a high-quantile model naturally amplifies the spread.
 
     Args:
         quantity_name: Name of target variable (e.g., "price")
-        max_horizon: Maximum forecast horizon  (H)
-        freq: Time frequency (e.g., "1h", "1d")
-        lags: List of lag periods for target variable
-        covariate_names: List of exogenous covariate names
-        xgb_params: XGBoost model parameters
-        rolling_windows: Window sizes for rolling features
+        max_horizon: Maximum forecast horizon (H)
+        freq: Time frequency (e.g., "1h")
+        lags: Lag periods. Default covers full daily cycle for all horizons.
+        covariate_names: Exogenous covariate column names.
+        xgb_params: XGBoost hyperparameters (override defaults).
+        rolling_windows: Window sizes for rolling mean/std features.
+        tail_weight_alpha: Exponent for tail-upweighting. 0 = off, 3 = recommended.
+        model_name_override: Optional label shown in results (auto-generated if None).
     """
 
     def __init__(
@@ -68,22 +79,29 @@ class MLForecastXGBoost(IForecasterWithCovariates):
         covariate_names: list[str] | None = None,
         xgb_params: dict[str, Any] | None = None,
         rolling_windows: list[int] | None = None,
+        tail_weight_alpha: float = 0.0,
+        model_name_override: str | None = None,
     ):
         self.quantity_name = quantity_name
         self.max_horizon = max_horizon
         self.freq = freq
-        self.lags = lags or [1, 2, 3, 24, 168]
+        # Dense daily coverage ensures lag-(24-h) is present for every horizon h in [1..24],
+        # which is required to see "same hour yesterday" in a DMS model.
+        self.lags = lags or list(range(1, 25)) + [48, 72, 96, 120, 144, 168, 192]
         self.covariate_names = covariate_names or []
         self.rolling_windows = rolling_windows or [24, 168]
+        self.tail_weight_alpha = tail_weight_alpha
+        self._model_name_override = model_name_override
 
-        # XGBoost parameters
-        default_params = {
+        default_params: dict[str, Any] = {
             "objective": "reg:squarederror",
-            "max_depth": 5,
-            "learning_rate": 0.1,
-            "n_estimators": 100,
-            "subsample": 0.8,
-            "colsample_bytree": 0.8,
+            "max_depth": 3,
+            "learning_rate": 0.05,
+            "n_estimators": 300,
+            "min_child_weight": 5,
+            "subsample": 0.7,
+            "colsample_bytree": 0.7,
+            "reg_lambda": 5.0,
             "random_state": 42,
             "n_jobs": -1,
         }
@@ -91,20 +109,17 @@ class MLForecastXGBoost(IForecasterWithCovariates):
             default_params.update(xgb_params)
         self.xgb_params = default_params
 
-        # Create XGBoost model
         self.model = xgb.XGBRegressor(**self.xgb_params)
 
-        # Create lag transforms (rolling statistics)
-        # Apply rolling features on first lag (t-1)
         self.lag_transforms = {
             1: [RollingMean(window_size=w) for w in self.rolling_windows]
             + [RollingStd(window_size=w) for w in self.rolling_windows]
         }
 
-        # Date features (temporal)
-        self.date_features = ["hour", "dayofweek", "dayofyear", "month", "quarter"]
+        # Cyclic features added manually in _prepare_data; raw integer hour/dow excluded
+        # because XGBoost treats 23 and 0 as maximally far apart.
+        self.date_features = ["month"]
 
-        # Initialize MLForecast
         self.forecaster = MLForecast(
             models=self.model,
             freq=self.freq,
@@ -117,139 +132,105 @@ class MLForecastXGBoost(IForecasterWithCovariates):
 
     @property
     def model_name(self) -> str:
-        """Return model identifier."""
-        return f"MLForecast-XGBoost(H={self.max_horizon})"
+        if self._model_name_override:
+            return self._model_name_override
+        parts = [f"MLForecast-XGBoost(H={self.max_horizon})"]
+        obj = self.xgb_params.get("objective", "")
+        if obj == "reg:quantileerror":
+            parts.append(f"q={self.xgb_params.get('quantile_alpha', '?')}")
+        if self.tail_weight_alpha > 0:
+            parts.append(f"tw={self.tail_weight_alpha}")
+        return "+".join(parts) if len(parts) > 1 else parts[0]
 
     def _prepare_data(self, df: pd.DataFrame | pl.DataFrame) -> pd.DataFrame:
-        """
-        Convert input data to MLForecast format.
-
-        MLForecast requires:
-        - unique_id: Series identifier
-        - ds: Datetime column
-        - y: Target variable
-        - Additional columns: Exogenous variables
-        """
-        # Convert Polars to Pandas if needed
+        """Convert input data to MLForecast format and add cyclic time features."""
         if isinstance(df, pl.DataFrame):
             df = df.to_pandas()
 
-        # Rename columns for MLForecast
         df_mlf = df.copy()
 
-        # Assume first datetime column is 'ds' if not already named
         if "ds" not in df_mlf.columns:
             datetime_cols = df_mlf.select_dtypes(include=["datetime64"]).columns
             if len(datetime_cols) > 0:
                 df_mlf = df_mlf.rename(columns={datetime_cols[0]: "ds"})
             else:
-                msg = "DataFrame must have a datetime column"
-                raise ValueError(msg)
+                raise ValueError("DataFrame must have a datetime column")
 
-        # Rename target to 'y'
+        df_mlf["ds"] = pd.to_datetime(df_mlf["ds"])
+        df_mlf = _add_cyclic_features(df_mlf)
+
         if self.quantity_name != "y":
             df_mlf = df_mlf.rename(columns={self.quantity_name: "y"})
 
-        # Add unique_id (MLForecast requires this)
         df_mlf["unique_id"] = "series_01"
 
-        # Select required columns
-        cols = ["unique_id", "ds", "y"] + self.covariate_names
+        cyclic_cols = ["hour_sin", "hour_cos", "dow_sin", "dow_cos"]
+        cols = ["unique_id", "ds", "y"] + self.covariate_names + cyclic_cols
         return df_mlf[cols]
 
     def fit(self, train_df: pd.DataFrame | pl.DataFrame) -> None:
-        """
-        Fit H XGBoost models using Direct Multi-Step strategy.
-
-        MLForecast automatically:
-        1. Creates lag features from target
-        2. Creates rolling features
-        3. Creates date features
-        4. Creates H training datasets (one per horizon)
-        5. Trains H separate models
-
-        Args:
-            train_df: Training data with columns:
-                - ds (or datetime column): timestamps
-                - {quantity_name}: target variable
-                - Optional: covariate columns
-        """
-        # Prepare data (exogenous variables should already be in the DataFrame)
+        """Fit H XGBoost models using Direct Multi-Step strategy."""
         processed_df = self._prepare_data(train_df)
 
-        print(f"\n{'=' * 60}")
-        print("Training MLForecast XGBoost Forecaster")
-        print(f"{'=' * 60}")
-        print(f"Strategy: Direct Multi-Step (H={self.max_horizon} models)")
-        print(f"Lags: {self.lags}")
-        print(f"Rolling windows: {self.rolling_windows}")
-        print(f"Covariates: {self.covariate_names}")
-        print(f"Training samples: {len(processed_df):,}")
+        weight_col: str | None = None
+        if self.tail_weight_alpha > 0:
+            # Upweight samples whose target price deviates far from the median.
+            # w = 1 + alpha * |y - median(y)| / std(y)
+            # Spike hours get up to (1 + alpha) times the weight of median hours.
+            y = processed_df["y"].to_numpy()
+            z = np.abs(y - np.median(y)) / (y.std() + 1e-8)
+            processed_df = processed_df.copy()
+            processed_df["_sample_weight"] = 1.0 + self.tail_weight_alpha * z
+            weight_col = "_sample_weight"
 
-        # Fit MLForecast with Direct Multi-Step
-        # Note: Exogenous variables are passed within the dataframe itself
         self.forecaster.fit(
             processed_df,
             max_horizon=self.max_horizon,
-            static_features=[],  # This enables Direct Multi-Step!
+            static_features=[],
+            weight_col=weight_col,
         )
-
         self.is_fitted = True
-        print(f"\n✅ Training complete!")
-        print(f"{'=' * 60}\n")
 
     def predict(self, horizon: int, future_covariates_df: pd.DataFrame | pl.DataFrame | None = None) -> ForecastResult:
-        """
-        Generate multi-step ahead forecast using Direct Multi-Step models.
-
-        Each horizon uses its dedicated model (no recursion!).
-
-        Args:
-            horizon: Number of steps to forecast (must be <= max_horizon)
-            future_covariates_df: Future covariate values (optional)
-                Must have columns:
-                - ds (or datetime): timestamps
-                - {covariate_name}: covariate values
-
-        Returns:
-            ForecastResult with forecast DataFrame
-        """
+        """Generate multi-step ahead forecast using Direct Multi-Step models."""
         if not self.is_fitted:
             raise ValueError("Must call fit() before predict()")
 
         if horizon > self.max_horizon:
-            msg = (
+            raise ValueError(
                 f"Requested horizon {horizon} exceeds max_horizon {self.max_horizon}. Retrain with larger max_horizon."
             )
-            raise ValueError(msg)
 
-        # Prepare future exogenous variables
-        X_future = None
+        # Build the future exogenous frame that carries cyclic features + optional covariates.
+        # MLForecast needs future timestamps; infer them from the last seen date in training.
+        last_ds = self.forecaster.ts.last_dates[0]
+        future_dates = pd.date_range(start=last_ds, periods=horizon + 1, freq=self.freq)[1:]
+        X_future = pd.DataFrame({"ds": future_dates})
+        X_future = _add_cyclic_features(X_future)
+        X_future["unique_id"] = "series_01"
+
         if self.covariate_names:
             if future_covariates_df is None:
-                msg = f"Model requires future covariates: {self.covariate_names}. Must provide forecasted values."
-                raise ValueError(msg)
+                raise ValueError(f"Model requires future covariates: {self.covariate_names}.")
 
-            # Convert to pandas if needed
             if isinstance(future_covariates_df, pl.DataFrame):
                 future_covariates_df = future_covariates_df.to_pandas()
 
-            # Prepare X_future
-            X_future = future_covariates_df.copy()
-
-            # Rename datetime column if needed
-            if "ds" not in X_future.columns:
-                datetime_cols = X_future.select_dtypes(include=["datetime64"]).columns
+            cov_df = future_covariates_df.copy()
+            if "ds" not in cov_df.columns:
+                datetime_cols = cov_df.select_dtypes(include=["datetime64"]).columns
                 if len(datetime_cols) > 0:
-                    X_future = X_future.rename(columns={datetime_cols[0]: "ds"})
+                    cov_df = cov_df.rename(columns={datetime_cols[0]: "ds"})
+            cov_df["unique_id"] = "series_01"
+            X_future = X_future.merge(
+                cov_df[["unique_id", "ds"] + self.covariate_names].head(horizon),
+                on=["unique_id", "ds"],
+                how="left",
+            )
 
-            # Add unique_id
-            X_future["unique_id"] = "series_01"
+        cyclic_cols = ["hour_sin", "hour_cos", "dow_sin", "dow_cos"]
+        X_future = X_future[["unique_id", "ds"] + cyclic_cols + self.covariate_names].head(horizon)
 
-            # Select columns
-            X_future = X_future[["unique_id", "ds"] + self.covariate_names].head(horizon)
-
-        # Predict using MLForecast
         predictions = self.forecaster.predict(h=horizon, X_df=X_future)
 
         # Convert to ForecastResult format

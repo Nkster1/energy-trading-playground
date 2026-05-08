@@ -276,3 +276,122 @@ class MLForecastXGBoost(IForecaster):
         )
 
         return importance_df
+
+
+_DEFAULT_QUANTILES = (0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95)
+
+
+class MLForecastXGBoostMultiQuantile(IForecaster):
+    """Multi-quantile XGBoost forecaster using one DMS model per quantile level.
+
+    Trains one :class:`MLForecastXGBoost` per quantile alpha, then assembles their
+    predictions into a :class:`ForecastResult` with quantile columns
+    ``{quantity_name}_qNN``.  Monotonicity is enforced per timestamp by sorting
+    the predicted quantile vector before writing to the output frame — the simple
+    sort correction described in the design doc.
+
+    The median (q50) model is also used as the point-forecast column.
+
+    Args:
+        quantity_name: Name of target variable (e.g., ``"price"``).
+        quantiles: Quantile levels to train, e.g. ``(0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95)``.
+        max_horizon: Maximum forecast horizon (H).
+        freq: Time frequency string (e.g., ``"1h"``).
+        lags: Lag periods passed to every per-quantile model.
+        xgb_params: Additional XGBoost parameters shared across all quantile models.
+        rolling_windows: Window sizes for rolling mean/std features.
+    """
+
+    def __init__(
+        self,
+        quantity_name: str,
+        quantiles: tuple[float, ...] = _DEFAULT_QUANTILES,
+        max_horizon: int = 24,
+        freq: str = "1h",
+        lags: list[int] | None = None,
+        xgb_params: dict[str, Any] | None = None,
+        rolling_windows: list[int] | None = None,
+    ):
+        self.quantity_name = quantity_name
+        self.quantiles = tuple(sorted(quantiles))
+        self.max_horizon = max_horizon
+        self.freq = freq
+
+        shared_params: dict[str, Any] = {
+            "objective": "reg:quantileerror",
+            "max_depth": 3,
+            "learning_rate": 0.05,
+            "n_estimators": 300,
+            "min_child_weight": 5,
+            "subsample": 0.7,
+            "colsample_bytree": 0.7,
+            "reg_lambda": 5.0,
+            "random_state": 42,
+            "n_jobs": -1,
+        }
+        if xgb_params:
+            shared_params.update(xgb_params)
+        # Remove any quantile_alpha override — we set it per model
+        shared_params.pop("quantile_alpha", None)
+        shared_params.pop("objective", None)
+
+        lags_resolved = lags or [*range(1, 25), 48, 72, 96, 120, 144, 168, 192]
+        rolling = rolling_windows or [24, 168]
+
+        self._per_quantile_models: list[MLForecastXGBoost] = [
+            MLForecastXGBoost(
+                quantity_name=quantity_name,
+                max_horizon=max_horizon,
+                freq=freq,
+                lags=lags_resolved,
+                xgb_params={
+                    **shared_params,
+                    "objective": "reg:quantileerror",
+                    "quantile_alpha": float(q),
+                },
+                rolling_windows=rolling,
+            )
+            for q in self.quantiles
+        ]
+
+    @property
+    def model_name(self) -> str:
+        q_str = ",".join(str(int(q * 100)) for q in self.quantiles)
+        return f"MLForecast-XGBoost-MultiQuantile(q=[{q_str}],H={self.max_horizon})"
+
+    def fit(self, train_df: pl.DataFrame) -> None:
+        for model in self._per_quantile_models:
+            model.fit(train_df)
+
+    def predict(self, horizon: int, covariates: pl.DataFrame | None = None) -> ForecastResult:
+        quantile_arrays: list[np.ndarray] = []
+        for model in self._per_quantile_models:
+            result = model.predict(horizon=horizon, covariates=covariates)
+            quantile_arrays.append(result.get_point_forecast().to_numpy().astype(np.float64))
+
+        # shape: (n_quantiles, horizon) — enforce monotonicity per timestamp (column)
+        q_matrix = np.vstack(quantile_arrays)  # (n_quantiles, horizon)
+        q_matrix = np.sort(q_matrix, axis=0)   # sort ascending along quantile axis
+
+        # Use q50 (or nearest available) as the point forecast
+        q50_idx = _nearest_quantile_index(self.quantiles, 0.50)
+        first_result = self._per_quantile_models[0].predict(horizon=horizon, covariates=covariates)
+        ds_series = first_result.forecast_df["ds"]
+
+        quantile_cols: dict[str, pl.Series] = {}
+        for i, q in enumerate(self.quantiles):
+            col_name = f"{self.quantity_name}_q{int(q * 100):02d}"
+            quantile_cols[col_name] = pl.Series(col_name, q_matrix[i])
+
+        forecast_df = pl.DataFrame({"ds": ds_series, self.quantity_name: q_matrix[q50_idx], **quantile_cols})
+
+        return ForecastResult(
+            forecast_df=forecast_df,
+            quantity_name=self.quantity_name,
+            freq=self.freq,
+            model_name=self.model_name,
+        )
+
+
+def _nearest_quantile_index(quantiles: tuple[float, ...], target: float) -> int:
+    return int(np.argmin([abs(q - target) for q in quantiles]))

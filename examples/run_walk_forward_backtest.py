@@ -1,17 +1,15 @@
 """Walk-forward forecast backtest with greedy and MIP battery PnL scoring."""
 
+# ruff: noqa: E402, I001
+
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import os
-import time
 import warnings
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
 
 os.environ.setdefault("MPLBACKEND", "Agg")
 os.environ.setdefault("MPLCONFIGDIR", "/private/tmp/mpl")
@@ -26,16 +24,15 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
-from energy_trading.types import BatterySpec
 from energy_trading.evaluation.metrics import compute_all_metrics
 from energy_trading.evaluation.pnl import greedy_pnl, mip_pnl
-from energy_trading.forecast.models.base import ForecastResult, IForecaster
-from energy_trading.forecast.models.ml.mlforecast_xgboost import MLForecastXGBoost
-from energy_trading.forecast.models.statistical.seasonal_naive import SeasonalNaive
+from energy_trading.forecast.models.base import ForecastResult
 from energy_trading.optimization.battery_optimizer import BatteryOptimizer
+from energy_trading.types import BatterySpec
+from walk_forward_common import DEFAULT_MARKET_DATA_PATH, MODEL_HELP, fit_and_predict_model, load_market_data
 
 
-DEFAULT_DATA_PATH = Path("DE_LU_market_data_20150101_20251001.parquet")
+DEFAULT_DATA_PATH = DEFAULT_MARKET_DATA_PATH
 DEFAULT_OUTPUT_ROOT = Path("data/walk_forward_backtest")
 
 
@@ -53,32 +50,6 @@ class BacktestConfig:
     degradation_cost_per_mwh: float
     percentiles: float
     round_trip_efficiency: float
-
-
-class PerfectForecast:
-    """Oracle benchmark that predicts actual prices. Not a deployable model."""
-
-    model_name = "PerfectForecast(oracle)"
-
-    def __init__(self) -> None:
-        self._actual_df: pl.DataFrame | None = None
-
-    def fit(self, train_df: pl.DataFrame) -> None:
-        pass
-
-    def set_actuals(self, actual_df: pl.DataFrame) -> None:
-        self._actual_df = actual_df
-
-    def predict(self, horizon: int, covariates: pl.DataFrame | None = None) -> ForecastResult:
-        if self._actual_df is None:
-            raise ValueError("Call set_actuals() before predict()")
-        return ForecastResult(
-            forecast_df=self._actual_df.select(["ds", "price"]),
-            quantity_name="price",
-            freq="1h",
-            model_name=self.model_name,
-            training_time_seconds=0.0,
-        )
 
 
 def main() -> None:
@@ -127,10 +98,7 @@ def parse_args() -> BacktestConfig:
     parser.add_argument(
         "--models",
         default="seasonal_naive,mstl,sarimax,xgboost,perfect",
-        help=(
-            "Comma-separated model keys: seasonal_naive,mstl,sarimax,perfect,"
-            "xgboost,xgboost_quantile,xgboost_tailweight,xgboost_combined"
-        ),
+        help=MODEL_HELP,
     )
     parser.add_argument("--train-days", type=int, default=365)
     parser.add_argument("--backtest-days", type=int, default=7)
@@ -160,47 +128,6 @@ def parse_args() -> BacktestConfig:
     )
 
 
-def load_market_data(path: Path) -> pl.DataFrame:
-    """Load local market data and normalize it for forecasters."""
-    if not path.exists():
-        raise FileNotFoundError(f"Market data not found: {path}")
-
-    if path.suffix == ".parquet":
-        raw_df = pl.read_parquet(path)
-    elif path.suffix == ".csv":
-        raw_df = pl.read_csv(path, try_parse_dates=True)
-    else:
-        raise ValueError(f"Unsupported data file type: {path}")
-
-    if "timestamp" in raw_df.columns:
-        raw_df = raw_df.rename({"timestamp": "ds"})
-    elif "ds" in raw_df.columns:
-        raw_df = raw_df
-    else:
-        raise ValueError("Expected timestamp index/column or ds column")
-
-    if "price" not in raw_df.columns:
-        raise ValueError("Expected a price column")
-
-    if raw_df.schema["ds"].time_zone is not None:
-        raw_df = raw_df.with_columns(pl.col("ds").dt.replace_time_zone(None))
-
-    columns = ["ds", "price"]
-    for col in ["demand", "gen_solar", "gen_wind_onshore", "gen_wind_offshore"]:
-        if col in raw_df.columns:
-            columns.append(col)
-
-    return (
-        raw_df.select(columns)
-        .with_columns(pl.col(col).cast(pl.Float64, strict=False) for col in columns if col != "ds")
-        .sort("ds")
-        .unique(subset=["ds"], keep="first", maintain_order=True)
-        .drop_nulls(subset=["price"])
-        .fill_null(strategy="forward")
-        .fill_null(strategy="backward")
-    )
-
-
 def run_backtest(data: pl.DataFrame, config: BacktestConfig) -> tuple[list[dict], list[dict]]:
     train_hours = config.train_days * 24
     backtest_hours = config.backtest_days * 24
@@ -224,33 +151,19 @@ def run_backtest(data: pl.DataFrame, config: BacktestConfig) -> tuple[list[dict]
 
         battery = make_backtest_battery(config)
 
-        for model_key in config.models:
-            model_key = model_key.lower()
+        for requested_model_key in config.models:
+            model_key = requested_model_key.lower()
             model_label = model_key
-            fit_time = 0.0
-            predict_time = 0.0
+            fit_time_s = 0.0
+            predict_time_s = 0.0
 
             try:
-                if model_key == "perfect":
-                    model = PerfectForecast()
-                    model.fit(train_df)
-                    model.set_actuals(actual_df)
-                else:
-                    model = make_model(model_key, config.horizon_hours)
-
-                model_label = model.model_name
-
-                fit_start = time.time()
-                if model_key.startswith("xgboost"):
-                    with contextlib.redirect_stdout(io.StringIO()):
-                        model.fit(train_df)
-                elif model_key != "perfect":
-                    model.fit(train_df)
-                fit_time = time.time() - fit_start
-
-                predict_start = time.time()
-                result = model.predict(horizon=config.horizon_hours)
-                predict_time = time.time() - predict_start
+                forecast_run = fit_and_predict_model(model_key, train_df, actual_df, config.horizon_hours)
+                normalized_model_key = forecast_run.model_key
+                model_label = forecast_run.model_name
+                result = forecast_run.result
+                fit_time_s = forecast_run.fit_time_s
+                predict_time_s = forecast_run.predict_time_s
 
                 actual = actual_df["price"].to_numpy()
                 predicted = result.get_point_forecast().to_numpy()
@@ -262,19 +175,27 @@ def run_backtest(data: pl.DataFrame, config: BacktestConfig) -> tuple[list[dict]
                 fold_rows.append({
                     "fold_id": fold_id,
                     "fold_start": fold_start_ds,
-                    "model_key": model_key,
+                    "model_key": normalized_model_key,
                     "model_name": model_label,
                     "status": "ok",
                     "pnl_eur": mip_result["mip_realized_pnl_eur"],
                     "greedy_pnl_eur": g_pnl,
                     **mip_result,
-                    "fit_time_s": fit_time,
-                    "predict_time_s": predict_time,
+                    "fit_time_s": fit_time_s,
+                    "predict_time_s": predict_time_s,
                     "error": "",
                     **metrics,
                 })
 
-                append_forecast_rows(forecast_rows, fold_id, fold_start_ds, model_key, model_label, actual_df, predicted)
+                append_forecast_rows(
+                    forecast_rows,
+                    fold_id,
+                    fold_start_ds,
+                    normalized_model_key,
+                    model_label,
+                    actual_df,
+                    predicted,
+                )
                 print(
                     f"  {model_label}: "
                     f"MIP PnL={mip_result['mip_realized_pnl_eur']:,.2f} EUR, "
@@ -298,8 +219,8 @@ def run_backtest(data: pl.DataFrame, config: BacktestConfig) -> tuple[list[dict]
                     "mip_total_discharge_mwh": np.nan,
                     "mip_final_soc_mwh": np.nan,
                     "mip_degradation_cost_eur": np.nan,
-                    "fit_time_s": fit_time,
-                    "predict_time_s": predict_time,
+                    "fit_time_s": fit_time_s,
+                    "predict_time_s": predict_time_s,
                     "error": f"{type(exc).__name__}: {exc}",
                     "wape": np.nan,
                     "bias": np.nan,
@@ -311,64 +232,6 @@ def run_backtest(data: pl.DataFrame, config: BacktestConfig) -> tuple[list[dict]
                 print(f"  {model_key}: FAILED ({type(exc).__name__}: {exc})")
 
     return fold_rows, forecast_rows
-
-
-_XGB_LAGS = list(range(1, 25)) + [48, 72, 96, 120, 144, 168, 192]
-_XGB_BASE_PARAMS = {
-    "n_estimators": 300,
-    "max_depth": 3,
-    "learning_rate": 0.05,
-    "min_child_weight": 5,
-    "subsample": 0.7,
-    "colsample_bytree": 0.7,
-    "reg_lambda": 5.0,
-}
-
-
-def _make_xgboost(horizon: int, xgb_params: dict | None = None, tail_weight_alpha: float = 0.0, name: str | None = None) -> MLForecastXGBoost:
-    return MLForecastXGBoost(
-        quantity_name="price",
-        max_horizon=horizon,
-        freq="1h",
-        lags=_XGB_LAGS,
-        rolling_windows=[24, 168],
-        xgb_params={**_XGB_BASE_PARAMS, **(xgb_params or {})},
-        tail_weight_alpha=tail_weight_alpha,
-        model_name_override=name,
-    )
-
-
-def make_model(model_key: str, horizon: int) -> IForecaster:
-    factories: dict[str, Callable[[], IForecaster]] = {
-        "seasonal_naive": lambda: SeasonalNaive(quantity_name="price", seasonal_period=24, freq="1h"),
-        "mstl": make_mstl,
-        "sarimax": make_sarimax,
-        # Ablation A — baseline: MSE loss, no tail weighting
-        "xgboost": lambda: _make_xgboost(horizon, name="XGB-mse"),
-        # Ablation B — quantile loss at 0.80 (amplitude via objective)
-        "xgboost_quantile": lambda: _make_xgboost(
-            horizon,
-            xgb_params={"objective": "reg:quantileerror", "quantile_alpha": 0.80},
-            name="XGB-quantile(q=0.80)",
-        ),
-        # Ablation C — MSE loss + tail upweighting (amplitude via sample weights)
-        "xgboost_tailweight": lambda: _make_xgboost(
-            horizon,
-            tail_weight_alpha=3.0,
-            name="XGB-tailweight(a=3)",
-        ),
-        # Ablation D — quantile loss + tail upweighting combined
-        "xgboost_combined": lambda: _make_xgboost(
-            horizon,
-            xgb_params={"objective": "reg:quantileerror", "quantile_alpha": 0.80},
-            tail_weight_alpha=3.0,
-            name="XGB-combined(q=0.80,tw=3)",
-        ),
-    }
-
-    if model_key not in factories:
-        raise ValueError(f"Unknown model key: {model_key}")
-    return factories[model_key]()
 
 
 def make_backtest_battery(config: BacktestConfig) -> BatterySpec:
@@ -388,7 +251,9 @@ def make_backtest_battery(config: BacktestConfig) -> BatterySpec:
     )
 
 
-def calculate_mip_pnl(actual_df: pl.DataFrame, forecast_result: ForecastResult, battery: BatterySpec, config: BacktestConfig) -> dict:
+def calculate_mip_pnl(
+    actual_df: pl.DataFrame, forecast_result: ForecastResult, battery: BatterySpec, config: BacktestConfig
+) -> dict:
     opt_input = forecast_result.to_single()
     result = BatteryOptimizer(batteries=[battery], optimization_input=opt_input).solve()
 
@@ -411,32 +276,6 @@ def calculate_mip_pnl(actual_df: pl.DataFrame, forecast_result: ForecastResult, 
     }
 
 
-def make_mstl() -> IForecaster:
-    from statsforecast.models import Naive
-
-    from energy_trading.forecast.models.statistical.mstl import MSTLForecaster
-
-    return MSTLForecaster(
-        quantity_name="price",
-        season_lengths=[24, 168],
-        freq="1h",
-        trend_forecaster=Naive(),
-    )
-
-
-def make_sarimax() -> IForecaster:
-    from energy_trading.forecast.models.statistical.sarimax import SARIMAXForecaster
-
-    return SARIMAXForecaster(
-        quantity_name="price",
-        covariate_names=[],
-        seasonal_period=24,
-        order=(1, 0, 1),
-        seasonal_order=(0, 0, 0),
-        freq="1h",
-    )
-
-
 def append_forecast_rows(
     forecast_rows: list[dict],
     fold_id: int,
@@ -448,7 +287,7 @@ def append_forecast_rows(
 ) -> None:
     actual_values = actual_df["price"].to_numpy()
     timestamps = actual_df["ds"].to_list()
-    for horizon_idx, (ds, actual, pred) in enumerate(zip(timestamps, actual_values, predicted), start=1):
+    for horizon_idx, (ds, actual, pred) in enumerate(zip(timestamps, actual_values, predicted, strict=True), start=1):
         forecast_rows.append({
             "fold_id": fold_id,
             "fold_start": fold_start_ds,
@@ -470,7 +309,8 @@ def summarize_model_metrics(fold_metrics: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame()
 
     summary = (
-        ok.groupby(["model_key", "model_name"], as_index=False)
+        ok
+        .groupby(["model_key", "model_name"], as_index=False)
         .agg(
             n_folds=("fold_id", "nunique"),
             total_pnl_eur=("pnl_eur", "sum"),
@@ -565,8 +405,8 @@ def plot_forecast_sample(forecasts: pd.DataFrame, output_path: Path) -> None:
     ax.plot(actual["ds"], actual["actual_price"], color="black", linewidth=2.2, label="actual")
 
     for model_key, group in sample.groupby("model_key"):
-        group = group.sort_values("ds")
-        ax.plot(group["ds"], group["predicted_price"], marker="o", linewidth=1.4, label=model_key)
+        ordered = group.sort_values("ds")
+        ax.plot(ordered["ds"], ordered["predicted_price"], marker="o", linewidth=1.4, label=model_key)
 
     ax.set_title(f"Forecast vs Actual Sample (fold {sample_fold})")
     ax.set_xlabel("Timestamp")

@@ -13,9 +13,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from energy_trading.data.battery_model import BatterySpec
-from energy_trading.data.forecast_output import ForecastOutput
-from energy_trading.optimization.vectorized_optimizer import OptimizationResult
+from energy_trading.types import BatterySpec, OptimizationInput
+from energy_trading.optimization.battery_optimizer import OptimizationResult
 
 
 def setup_plot_style():
@@ -34,7 +33,7 @@ def setup_plot_style():
 
 def plot_battery_operation(
     vec_result: OptimizationResult,
-    forecast: ForecastOutput,
+    forecast: OptimizationInput,
     battery: BatterySpec,
     scenario: int = 0,
     battery_idx: int = 0,
@@ -51,13 +50,14 @@ def plot_battery_operation(
     soc_values = vec_result.soc[scenario, battery_idx, :]
     charge_values = vec_result.charge[scenario, battery_idx, :]
     discharge_values = vec_result.discharge[scenario, battery_idx, :]
-    prices = forecast.forecast_df["price"].values
+    prices = forecast.trajectories[scenario].prices
 
     # Create time index
-    if "ds" in forecast.forecast_df.columns:
-        time_index = pd.to_datetime(forecast.forecast_df["ds"])
+    ds = forecast.trajectories[scenario].ds
+    if ds is not None and len(ds) > 0:
+        time_index = pd.to_datetime(ds)
     else:
-        time_index = pd.date_range("2024-01-01", periods=len(prices), freq="H")
+        time_index = pd.date_range("2024-01-01", periods=len(prices), freq="h")
 
     # Limit to specified days if requested
     if days_to_show:
@@ -139,7 +139,7 @@ def plot_battery_operation(
 
 def plot_economic_analysis(
     vec_result: OptimizationResult,
-    forecast: ForecastOutput,
+    forecast: OptimizationInput,
     battery: BatterySpec,
     scenario: int = 0,
     battery_idx: int = 0,
@@ -152,7 +152,7 @@ def plot_economic_analysis(
     # Extract data
     charge_values = vec_result.charge[scenario, battery_idx, :]
     discharge_values = vec_result.discharge[scenario, battery_idx, :]
-    prices = forecast.forecast_df["price"].values
+    prices = forecast.trajectories[min(scenario, forecast.n_scenarios - 1)].prices
 
     # Calculate economic metrics
     charging_prices = prices[charge_values > 0.1]
@@ -251,7 +251,7 @@ def plot_economic_analysis(
 
 def plot_efficiency_analysis(
     vec_result: OptimizationResult,
-    forecast: ForecastOutput,
+    forecast: OptimizationInput,
     battery: BatterySpec,
     scenario: int = 0,
     battery_idx: int = 0,
@@ -361,7 +361,7 @@ def plot_efficiency_analysis(
 def plot_optimizer_comparison(
     orig_result: dict,
     vec_result: OptimizationResult,
-    forecast: ForecastOutput,
+    forecast: OptimizationInput,
     battery: BatterySpec,
     scenario: int = 0,
     battery_idx: int = 0,
@@ -452,7 +452,7 @@ def create_summary_dashboard(pipeline_results: dict):
     soc_values = vec_result.soc[scenario, battery_idx, :]
     charge_values = vec_result.charge[scenario, battery_idx, :]
     discharge_values = vec_result.discharge[scenario, battery_idx, :]
-    prices = forecast.forecast_df["price"].values
+    prices = forecast.trajectories[min(scenario, forecast.n_scenarios - 1)].prices
     time_hours = np.arange(len(soc_values))
 
     # Top row: Key time series

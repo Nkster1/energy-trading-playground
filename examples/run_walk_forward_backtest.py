@@ -1,10 +1,4 @@
-"""
-Walk-forward forecast backtest with greedy battery PnL scoring.
-
-This example compares forecasting models on the local DE/LU market-data
-snapshot. It evaluates both statistical forecast quality and downstream
-economic value via SimpleBatterySimulator's greedy trading PnL.
-"""
+"""Walk-forward forecast backtest with greedy and MIP battery PnL scoring."""
 
 from __future__ import annotations
 
@@ -32,14 +26,13 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
+from energy_trading.types import BatterySpec
 from energy_trading.evaluation.metrics import compute_all_metrics
-from energy_trading.evaluation.simple_battery_simulator import simulated_trading_pnl
-from energy_trading.data.battery_model import BatterySpec
-from energy_trading.data.optimization_input_trajectory import OptimizationInputTrajectory
+from energy_trading.evaluation.pnl import greedy_pnl, mip_pnl
 from energy_trading.forecast.models.base import ForecastResult, IForecaster
 from energy_trading.forecast.models.ml.mlforecast_xgboost import MLForecastXGBoost
 from energy_trading.forecast.models.statistical.seasonal_naive import SeasonalNaive
-from energy_trading.optimization.vectorized_optimizer import VectorizedBatteryOptimizer
+from energy_trading.optimization.battery_optimizer import BatteryOptimizer
 
 
 DEFAULT_DATA_PATH = Path("DE_LU_market_data_20150101_20251001.parquet")
@@ -63,21 +56,28 @@ class BacktestConfig:
 
 
 class PerfectForecast:
-    """Oracle benchmark. This is not a deployable model."""
+    """Oracle benchmark that predicts actual prices. Not a deployable model."""
 
     model_name = "PerfectForecast(oracle)"
 
-    def fit(self, train_df: pl.DataFrame) -> None:
-        return None
+    def __init__(self) -> None:
+        self._actual_df: pl.DataFrame | None = None
 
-    def predict_from_actuals(self, actual_df: pl.DataFrame) -> ForecastResult:
+    def fit(self, train_df: pl.DataFrame) -> None:
+        pass
+
+    def set_actuals(self, actual_df: pl.DataFrame) -> None:
+        self._actual_df = actual_df
+
+    def predict(self, horizon: int, covariates: pl.DataFrame | None = None) -> ForecastResult:
+        if self._actual_df is None:
+            raise ValueError("Call set_actuals() before predict()")
         return ForecastResult(
-            forecast_df=actual_df.select(["ds", "price"]),
+            forecast_df=self._actual_df.select(["ds", "price"]),
             quantity_name="price",
             freq="1h",
             model_name=self.model_name,
             training_time_seconds=0.0,
-            training_samples=0,
         )
 
 
@@ -222,6 +222,8 @@ def run_backtest(data: pl.DataFrame, config: BacktestConfig) -> tuple[list[dict]
 
         print(f"\nFold {fold_id}: forecast starts {fold_start_ds}")
 
+        battery = make_backtest_battery(config)
+
         for model_key in config.models:
             model_key = model_key.lower()
             model_label = model_key
@@ -229,41 +231,33 @@ def run_backtest(data: pl.DataFrame, config: BacktestConfig) -> tuple[list[dict]
             predict_time = 0.0
 
             try:
-                fit_start = time.time()
                 if model_key == "perfect":
                     model = PerfectForecast()
                     model.fit(train_df)
-                    fit_time = time.time() - fit_start
-                    predict_start = time.time()
-                    result = model.predict_from_actuals(actual_df)
-                    predict_time = time.time() - predict_start
-                    model_label = model.model_name
+                    model.set_actuals(actual_df)
                 else:
                     model = make_model(model_key, config.horizon_hours)
-                    model_label = model.model_name
-                    if model_key.startswith("xgboost"):
-                        with contextlib.redirect_stdout(io.StringIO()):
-                            model.fit(train_df)
-                    else:
-                        model.fit(train_df)
-                    fit_time = time.time() - fit_start
 
-                    predict_start = time.time()
-                    result = predict_model(model, model_key, actual_df, config.horizon_hours)
-                    predict_time = time.time() - predict_start
+                model_label = model.model_name
+
+                fit_start = time.time()
+                if model_key.startswith("xgboost"):
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        model.fit(train_df)
+                elif model_key != "perfect":
+                    model.fit(train_df)
+                fit_time = time.time() - fit_start
+
+                predict_start = time.time()
+                result = model.predict(horizon=config.horizon_hours)
+                predict_time = time.time() - predict_start
 
                 actual = actual_df["price"].to_numpy()
                 predicted = result.get_point_forecast().to_numpy()
                 metrics = compute_all_metrics(actual, predicted)
-                pnl = simulated_trading_pnl(
-                    actual,
-                    predicted,
-                    battery_capacity_mwh=config.battery_capacity_mwh,
-                    battery_power_mw=config.battery_power_mw,
-                    percentiles=config.percentiles,
-                    round_trip_efficiency=config.round_trip_efficiency,
-                )
-                mip_result = calculate_mip_pnl(actual_df, result, config)
+
+                g_pnl = greedy_pnl(actual, predicted, battery, config.percentiles)
+                mip_result = calculate_mip_pnl(actual_df, result, battery, config)
 
                 fold_rows.append({
                     "fold_id": fold_id,
@@ -272,7 +266,7 @@ def run_backtest(data: pl.DataFrame, config: BacktestConfig) -> tuple[list[dict]
                     "model_name": model_label,
                     "status": "ok",
                     "pnl_eur": mip_result["mip_realized_pnl_eur"],
-                    "greedy_pnl_eur": pnl,
+                    "greedy_pnl_eur": g_pnl,
                     **mip_result,
                     "fit_time_s": fit_time,
                     "predict_time_s": predict_time,
@@ -284,7 +278,7 @@ def run_backtest(data: pl.DataFrame, config: BacktestConfig) -> tuple[list[dict]
                 print(
                     f"  {model_label}: "
                     f"MIP PnL={mip_result['mip_realized_pnl_eur']:,.2f} EUR, "
-                    f"Greedy PnL={pnl:,.2f} EUR, "
+                    f"Greedy PnL={g_pnl:,.2f} EUR, "
                     f"WAPE={metrics['wape']:.2f}%"
                 )
 
@@ -394,25 +388,17 @@ def make_backtest_battery(config: BacktestConfig) -> BatterySpec:
     )
 
 
-def calculate_mip_pnl(actual_df: pl.DataFrame, forecast_result: ForecastResult, config: BacktestConfig) -> dict:
-    battery = make_backtest_battery(config)
-    opt_input = OptimizationInputTrajectory(
-        forecast_df=forecast_result.forecast_df.select(["ds", "price"]).to_pandas(),
-        freq="1h",
-        quantity_name="price",
-    )
-
-    with contextlib.redirect_stdout(io.StringIO()):
-        result = VectorizedBatteryOptimizer(batteries=[battery], forecasts=[opt_input]).solve()
+def calculate_mip_pnl(actual_df: pl.DataFrame, forecast_result: ForecastResult, battery: BatterySpec, config: BacktestConfig) -> dict:
+    opt_input = forecast_result.to_single()
+    result = BatteryOptimizer(batteries=[battery], optimization_input=opt_input).solve()
 
     actual_prices = actual_df["price"].to_numpy()
     charge = result.charge[0, 0, :]
     discharge = result.discharge[0, 0, :]
     soc = result.soc[0, 0, :]
 
-    gross_realized_pnl = float(np.sum((discharge - charge) * actual_prices))
+    realized_pnl = mip_pnl(actual_prices, charge, discharge, config.degradation_cost_per_mwh)
     degradation_cost = float(config.degradation_cost_per_mwh * np.sum(charge + discharge))
-    realized_pnl = gross_realized_pnl - degradation_cost
 
     return {
         "mip_realized_pnl_eur": realized_pnl,
@@ -449,12 +435,6 @@ def make_sarimax() -> IForecaster:
         seasonal_order=(0, 0, 0),
         freq="1h",
     )
-
-
-def predict_model(model: IForecaster, model_key: str, actual_df: pl.DataFrame, horizon: int) -> ForecastResult:
-    if model_key == "xgboost":
-        return model.predict(horizon=horizon)
-    return model.predict(horizon=horizon)
 
 
 def append_forecast_rows(

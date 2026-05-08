@@ -24,7 +24,7 @@ import xgboost as xgb
 from mlforecast import MLForecast
 from mlforecast.lag_transforms import RollingMean, RollingStd
 
-from energy_trading.forecast.models.base import ForecastResult, IForecasterWithCovariates
+from energy_trading.forecast.models.base import ForecastResult, IForecaster
 
 
 def _add_cyclic_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -39,7 +39,7 @@ def _add_cyclic_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-class MLForecastXGBoost(IForecasterWithCovariates):
+class MLForecastXGBoost(IForecaster):
     """
     MLForecast-based Direct Multi-Step XGBoost forecaster.
 
@@ -168,7 +168,7 @@ class MLForecastXGBoost(IForecasterWithCovariates):
         cols = ["unique_id", "ds", "y"] + self.covariate_names + cyclic_cols
         return df_mlf[cols]
 
-    def fit(self, train_df: pd.DataFrame | pl.DataFrame) -> None:
+    def fit(self, train_df: pl.DataFrame) -> None:
         """Fit H XGBoost models using Direct Multi-Step strategy."""
         processed_df = self._prepare_data(train_df)
 
@@ -191,7 +191,7 @@ class MLForecastXGBoost(IForecasterWithCovariates):
         )
         self.is_fitted = True
 
-    def predict(self, horizon: int, future_covariates_df: pd.DataFrame | pl.DataFrame | None = None) -> ForecastResult:
+    def predict(self, horizon: int, covariates: pl.DataFrame | None = None) -> ForecastResult:
         """Generate multi-step ahead forecast using Direct Multi-Step models."""
         if not self.is_fitted:
             raise ValueError("Must call fit() before predict()")
@@ -210,13 +210,11 @@ class MLForecastXGBoost(IForecasterWithCovariates):
         X_future["unique_id"] = "series_01"
 
         if self.covariate_names:
-            if future_covariates_df is None:
+            if covariates is None:
                 raise ValueError(f"Model requires future covariates: {self.covariate_names}.")
 
-            if isinstance(future_covariates_df, pl.DataFrame):
-                future_covariates_df = future_covariates_df.to_pandas()
-
-            cov_df = future_covariates_df.copy()
+            future_covariates_pd = covariates.to_pandas() if isinstance(covariates, pl.DataFrame) else covariates
+            cov_df = future_covariates_pd.copy()
             if "ds" not in cov_df.columns:
                 datetime_cols = cov_df.select_dtypes(include=["datetime64"]).columns
                 if len(datetime_cols) > 0:

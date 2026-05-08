@@ -1,231 +1,106 @@
-"""
-Mathematical equivalence tests between original and vectorized optimizers.
-Validates that both produce identical results when degradation is disabled.
-"""
+"""BatteryOptimizer constraint correctness tests."""
 
-import pytest
 import numpy as np
+import pytest
 
-from energy_trading.data.load_data import load_price_data
-from energy_trading.data.optimization_input_trajectory import OptimizationInputTrajectory
-from energy_trading.data.market_type import MarketType
-from energy_trading.data.price import PriceSeries
-from energy_trading.forecast.forecaster import PerfectForecaster
-from energy_trading.data.battery_model import BatterySpec
+from energy_trading.types import BatterySpec, OptimizationInput, PriceTrajectory
 from energy_trading.optimization.battery_optimizer import BatteryOptimizer
-from energy_trading.optimization.vectorized_optimizer import VectorizedBatteryOptimizer
 
 
-@pytest.fixture
-def equivalence_test_data():
-    """Create identical test data for equivalence testing (no degradation)."""
-    prices_de_lu = load_price_data()
-
-    if "y" in prices_de_lu.columns:
-        prices_de_lu = prices_de_lu.rename(columns={"y": "price"})
-
-    ps = PriceSeries(market_type=MarketType.DAY_AHEAD, price_df=prices_de_lu, freq="H")
-    forecast_df = PerfectForecaster().forecast(horizon=24 * 2, df=prices_de_lu)  # 2 days for faster testing
-
-    price_forecast = OptimizationInputTrajectory(forecast_df=forecast_df, freq=ps.freq, quantity_name="price")
-
-    # Battery spec WITHOUT degradation cost for pure mathematical equivalence
-    battery_specs = [
-        BatterySpec(
-            capacity_mwh=100,
-            max_charge_power_mw=25,
-            max_discharge_power_mw=25,
-            min_soc_mwh=10,
-            max_soc_mwh=90,
-            initial_soc_mwh=50,
-            degradation_cost_per_mwh=None,  # Critical: no degradation for equivalence test
-        ),
-    ]
-
-    return battery_specs, [price_forecast]
+def _make_trajectory(prices: list[float], freq: str = "1h") -> PriceTrajectory:
+    import pandas as pd
+    ds = pd.date_range("2025-01-01", periods=len(prices), freq="h").values.astype("datetime64[ns]")
+    return PriceTrajectory(ds=ds, prices=np.array(prices, dtype=np.float64), freq=freq)
 
 
-def test_mathematical_equivalence(equivalence_test_data):
-    """Test that both optimizers produce identical results without degradation."""
-    battery_specs, price_forecasts = equivalence_test_data
-
-    # Solve with original optimizer
-    orig_optimizer = BatteryOptimizer(batteries=battery_specs, forecasts=price_forecasts)
-    orig_optimizer.enable_flow_balance()
-    orig_optimizer.enable_mutual_exclusion()
-    orig_result = orig_optimizer.solve()
-
-    # Solve with vectorized optimizer
-    vec_optimizer = VectorizedBatteryOptimizer(batteries=battery_specs, forecasts=price_forecasts)
-    vec_result = vec_optimizer.solve()
-
-    # Extract arrays from original result (dict with tuple keys)
-    orig_soc_vals = []
-    orig_charge_vals = []
-    orig_discharge_vals = []
-
-    for key in sorted(orig_result.soc.keys()):
-        orig_soc_vals.append(orig_result.soc[key])
-        orig_charge_vals.append(orig_result.charge[key])
-        orig_discharge_vals.append(orig_result.discharge[key])
-
-    orig_soc_array = np.array(orig_soc_vals)
-    orig_charge_array = np.array(orig_charge_vals)
-    orig_discharge_array = np.array(orig_discharge_vals)
-
-    # Vectorized result is already in array format [scenario, battery, hour]
-    vec_soc_flat = vec_result.soc.flatten()
-    vec_charge_flat = vec_result.charge.flatten()
-    vec_discharge_flat = vec_result.discharge.flatten()
-
-    # Compare with tight tolerance for numerical precision
-    tolerance = 1e-6
-
-    # Assert mathematical equivalence
-    assert np.allclose(orig_soc_array, vec_soc_flat, atol=tolerance), (
-        f"SOC values differ. Max diff: {np.max(np.abs(orig_soc_array - vec_soc_flat)):.8f}"
+def _make_battery(capacity=100.0, power=25.0, initial_soc=50.0, min_soc=10.0, max_soc=90.0) -> BatterySpec:
+    return BatterySpec(
+        name="test",
+        capacity_mwh=capacity,
+        initial_soc_mwh=initial_soc,
+        max_charge_power_mw=power,
+        max_discharge_power_mw=power,
+        eff_charge=0.95,
+        eff_discharge=0.95,
+        min_soc_mwh=min_soc,
+        max_soc_mwh=max_soc,
     )
 
-    assert np.allclose(orig_charge_array, vec_charge_flat, atol=tolerance), (
-        f"Charge values differ. Max diff: {np.max(np.abs(orig_charge_array - vec_charge_flat)):.8f}"
-    )
 
-    assert np.allclose(orig_discharge_array, vec_discharge_flat, atol=tolerance), (
-        f"Discharge values differ. Max diff: {np.max(np.abs(orig_discharge_array - vec_discharge_flat)):.8f}"
-    )
-
-    print(f"\n✅ Mathematical equivalence verified!")
-    print(f"Max SOC difference: {np.max(np.abs(orig_soc_array - vec_soc_flat)):.8f}")
-    print(f"Max Charge difference: {np.max(np.abs(orig_charge_array - vec_charge_flat)):.8f}")
-    print(f"Max Discharge difference: {np.max(np.abs(orig_discharge_array - vec_discharge_flat)):.8f}")
+def _solve(prices: list[float], battery: BatterySpec | None = None):
+    b = battery or _make_battery()
+    traj = _make_trajectory(prices)
+    opt_input = OptimizationInput(trajectories=[traj])
+    return BatteryOptimizer(batteries=[b], optimization_input=opt_input).solve()
 
 
-def test_flow_balance_equivalence(equivalence_test_data):
-    """Test that flow balance constraints are equivalent in both implementations."""
-    battery_specs, price_forecasts = equivalence_test_data
+def test_flow_balance():
+    """SOC evolution must satisfy the flow balance equation at every hour."""
+    prices = [10, 90, 10, 90, 10, 90, 10, 90, 10, 90, 10, 90, 10, 90, 10, 90,
+              10, 90, 10, 90, 10, 90, 10, 90]
+    battery = _make_battery()
+    result = _solve(prices, battery)
 
-    # Small test case for easier debugging
-    simple_prices = load_price_data().head(24)  # 1 day
-    if "y" in simple_prices.columns:
-        simple_prices = simple_prices.rename(columns={"y": "price"})
-
-    forecast_df = PerfectForecaster().forecast(horizon=24, df=simple_prices)
-    price_forecast = OptimizationInputTrajectory(forecast_df=forecast_df, freq="H", quantity_name="price")
-
-    # Test both optimizers
-    orig_optimizer = BatteryOptimizer(batteries=battery_specs, forecasts=[price_forecast])
-    orig_optimizer.enable_flow_balance()
-    orig_optimizer.enable_mutual_exclusion()
-    orig_result = orig_optimizer.solve()
-
-    vec_optimizer = VectorizedBatteryOptimizer(batteries=battery_specs, forecasts=[price_forecast])
-    vec_result = vec_optimizer.solve()
-
-    # Verify flow balance constraint manually for vectorized result
-    battery = battery_specs[0]
-    scenario = 0
-    bat_idx = 0
-
-    for h in range(len(forecast_df) - 1):
-        soc_curr = vec_result.soc[scenario, bat_idx, h]
-        soc_next = vec_result.soc[scenario, bat_idx, h + 1]
-        charge = vec_result.charge[scenario, bat_idx, h]
-        discharge = vec_result.discharge[scenario, bat_idx, h]
-
-        # Flow balance: soc_next = soc_curr + eff_charge * charge - discharge / eff_discharge
-        expected_soc = soc_curr + battery.eff_charge * charge - discharge / battery.eff_discharge
-
-        diff = abs(soc_next - expected_soc)
-        assert diff < 1e-6, f"Flow balance violation at hour {h}: diff = {diff}"
-
-    print(f"✅ Flow balance constraints verified for vectorized optimizer")
+    for h in range(len(prices) - 1):
+        soc_curr = result.soc[0, 0, h]
+        soc_next = result.soc[0, 0, h + 1]
+        charge = result.charge[0, 0, h]
+        discharge = result.discharge[0, 0, h]
+        expected = soc_curr + battery.eff_charge * charge - discharge / battery.eff_discharge
+        assert abs(soc_next - expected) < 1e-6, f"Flow balance violated at h={h}"
 
 
-def test_mutual_exclusion_equivalence():
-    """Test that mutual exclusion is working correctly."""
-    # Simple test case
-    battery_specs = [
-        BatterySpec(
-            capacity_mwh=50,
-            max_charge_power_mw=10,
-            max_discharge_power_mw=10,
-            min_soc_mwh=5,
-            max_soc_mwh=45,
-            initial_soc_mwh=25,
-            degradation_cost_per_mwh=None,
-        )
-    ]
+def test_mutual_exclusion():
+    """Charge and discharge must not both be non-zero in the same hour."""
+    prices = [10, 90] * 12
+    result = _solve(prices)
+    tol = 1e-6
+    for h in range(24):
+        c = result.charge[0, 0, h]
+        d = result.discharge[0, 0, h]
+        assert c < tol or d < tol, f"Mutual exclusion violated at h={h}: charge={c:.6f} discharge={d:.6f}"
 
-    # Create simple price data with clear arbitrage opportunity
-    simple_data = load_price_data().head(12)  # 12 hours
-    if "y" in simple_data.columns:
-        simple_data = simple_data.rename(columns={"y": "price"})
 
-    forecast_df = PerfectForecaster().forecast(horizon=12, df=simple_data)
-    price_forecast = OptimizationInputTrajectory(forecast_df=forecast_df, freq="H", quantity_name="price")
-
-    # Test vectorized optimizer
-    vec_optimizer = VectorizedBatteryOptimizer(batteries=battery_specs, forecasts=[price_forecast])
-    vec_result = vec_optimizer.solve()
-
-    # Check mutual exclusion: at each time step, either charge OR discharge should be zero
-    tolerance = 1e-6
-    for s in range(vec_result.charge.shape[0]):
-        for b in range(vec_result.charge.shape[1]):
-            for h in range(vec_result.charge.shape[2]):
-                charge = vec_result.charge[s, b, h]
-                discharge = vec_result.discharge[s, b, h]
-
-                # At least one should be essentially zero (allowing for numerical precision)
-                mutual_exclusion_satisfied = (charge < tolerance) or (discharge < tolerance)
-
-                assert mutual_exclusion_satisfied, (
-                    f"Mutual exclusion violated at ({s},{b},{h}): charge={charge:.6f}, discharge={discharge:.6f}"
-                )
-
-    print(f"✅ Mutual exclusion constraints verified")
+def test_soc_bounds():
+    """SOC must stay within [min_soc, max_soc] at all times."""
+    battery = _make_battery(min_soc=10.0, max_soc=90.0)
+    prices = [5, 95] * 12
+    result = _solve(prices, battery)
+    soc = result.soc[0, 0, :]
+    assert np.all(soc >= battery.min_soc_mwh - 1e-6), f"SOC fell below min: {soc.min():.4f}"
+    assert np.all(soc <= battery.max_soc_mwh + 1e-6), f"SOC exceeded max: {soc.max():.4f}"
 
 
 @pytest.mark.parametrize("initial_soc", [10, 25, 50, 75, 90])
-def test_different_initial_conditions(initial_soc):
-    """Test equivalence with different initial SOC values."""
-    prices_de_lu = load_price_data().head(24)  # 1 day for speed
-    if "y" in prices_de_lu.columns:
-        prices_de_lu = prices_de_lu.rename(columns={"y": "price"})
-
-    forecast_df = PerfectForecaster().forecast(horizon=24, df=prices_de_lu)
-    price_forecast = OptimizationInputTrajectory(forecast_df=forecast_df, freq="H", quantity_name="price")
-
-    battery_specs = [
-        BatterySpec(
-            capacity_mwh=100,
-            max_charge_power_mw=20,
-            max_discharge_power_mw=20,
-            min_soc_mwh=10,
-            max_soc_mwh=90,
-            initial_soc_mwh=initial_soc,
-            degradation_cost_per_mwh=None,
-        )
-    ]
-
-    # Test both optimizers
-    orig_optimizer = BatteryOptimizer(batteries=battery_specs, forecasts=[price_forecast])
-    orig_optimizer.enable_flow_balance()
-    orig_optimizer.enable_mutual_exclusion()
-    orig_result = orig_optimizer.solve()
-
-    vec_optimizer = VectorizedBatteryOptimizer(batteries=battery_specs, forecasts=[price_forecast])
-    vec_result = vec_optimizer.solve()
-
-    # Check that initial SOC is respected
-    assert abs(vec_result.soc[0, 0, 0] - initial_soc) < 1e-6, (
-        f"Initial SOC not respected: expected {initial_soc}, got {vec_result.soc[0, 0, 0]}"
+def test_initial_soc_respected(initial_soc):
+    """Initial SOC must equal the spec value at h=0."""
+    battery = _make_battery(initial_soc=float(initial_soc))
+    prices = [30.0] * 24
+    result = _solve(prices, battery)
+    assert abs(result.soc[0, 0, 0] - initial_soc) < 1e-6, (
+        f"Initial SOC mismatch: expected {initial_soc}, got {result.soc[0, 0, 0]:.6f}"
     )
 
-    # Extract and compare first few SOC values (most sensitive to initial conditions)
-    orig_soc_vals = [orig_result.soc[(0, 0, h)] for h in range(min(6, len(forecast_df)))]
-    vec_soc_vals = vec_result.soc[0, 0, : min(6, len(forecast_df))]
 
-    assert np.allclose(orig_soc_vals, vec_soc_vals, atol=1e-6), f"SOC evolution differs with initial_soc={initial_soc}"
+def test_arbitrage_profitable():
+    """Optimizer should generate positive PnL when there is a clear arbitrage opportunity."""
+    prices = [5.0] * 8 + [100.0] * 8 + [5.0] * 8
+    battery = _make_battery(initial_soc=10.0, min_soc=10.0, max_soc=90.0, power=10.0)
+    result = _solve(prices, battery)
+    prices_arr = np.array(prices)
+    pnl = float(np.sum((result.discharge[0, 0, :] - result.charge[0, 0, :]) * prices_arr))
+    assert pnl > 0, f"Expected positive PnL but got {pnl:.2f}"
 
-    print(f"✅ Equivalence verified for initial SOC = {initial_soc} MWh")
+
+def test_multiscenario_shape():
+    """Multiple scenarios produce result arrays with correct shape (S, B, H)."""
+    prices_a = [10.0, 90.0] * 12
+    prices_b = [20.0, 80.0] * 12
+    traj_a = _make_trajectory(prices_a)
+    traj_b = _make_trajectory(prices_b)
+    opt_input = OptimizationInput(trajectories=[traj_a, traj_b])
+    battery = _make_battery()
+    result = BatteryOptimizer(batteries=[battery], optimization_input=opt_input).solve()
+    assert result.soc.shape == (2, 1, 24)
+    assert result.charge.shape == (2, 1, 24)
+    assert result.discharge.shape == (2, 1, 24)

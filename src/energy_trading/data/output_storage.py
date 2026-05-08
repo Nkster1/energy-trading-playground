@@ -12,9 +12,8 @@ from typing import Any
 
 import pandas as pd
 
-from energy_trading.data.battery_model import BatterySpec
-from energy_trading.data.forecast_output import ForecastOutput
-from energy_trading.optimization.vectorized_optimizer import OptimizationResult
+from energy_trading.types import BatterySpec, OptimizationInput
+from energy_trading.optimization.battery_optimizer import OptimizationResult
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +38,7 @@ class OptimizationResultStorage:
         self,
         optimization_result: OptimizationResult,
         batteries: list[BatterySpec],
-        forecasts: list[ForecastOutput],
+        forecasts: list[OptimizationInput],
         run_config: dict[str, Any],
         run_id: str | None = None,
     ) -> str:
@@ -86,7 +85,7 @@ class OptimizationResultStorage:
         self,
         result: OptimizationResult,
         batteries: list[BatterySpec],
-        forecasts: list[ForecastOutput],
+        forecasts: list[OptimizationInput],
         run_dir: Path,
         run_id: str,
     ):
@@ -124,7 +123,7 @@ class OptimizationResultStorage:
         self,
         result: OptimizationResult,
         batteries: list[BatterySpec],
-        forecasts: list[ForecastOutput],
+        forecasts: list[OptimizationInput],
         run_dir: Path,
         run_id: str,
     ):
@@ -133,7 +132,7 @@ class OptimizationResultStorage:
 
         n_scenarios, n_batteries, n_hours = result.soc.shape
         forecast = forecasts[0]  # Assuming single forecast for now
-        prices = forecast.forecast_df["price"].values
+        prices = forecast.trajectories[0].prices
 
         for scenario in range(n_scenarios):
             for bat_idx, battery in enumerate(batteries):
@@ -180,7 +179,7 @@ class OptimizationResultStorage:
         self,
         result: OptimizationResult,
         batteries: list[BatterySpec],
-        forecasts: list[ForecastOutput],
+        forecasts: list[OptimizationInput],
         run_dir: Path,
         run_id: str,
     ):
@@ -236,7 +235,7 @@ class OptimizationResultStorage:
         self,
         result: OptimizationResult,
         batteries: list[BatterySpec],
-        forecasts: list[ForecastOutput],
+        forecasts: list[OptimizationInput],
         run_config: dict[str, Any],
         run_dir: Path,
         run_id: str,
@@ -253,7 +252,7 @@ class OptimizationResultStorage:
             "solver_status": "optimal",  # Could be extended
             "solve_time_seconds": run_config.get("solve_time", 0.0),
             "battery_configs": [battery.name for battery in batteries],
-            "forecast_type": forecasts[0].__class__.__name__ if forecasts else "unknown",
+            "forecast_type": f"OptimizationInput(n_scenarios={forecasts[0].n_scenarios})" if forecasts else "unknown",
             # Configuration parameters
             **run_config,
         }
@@ -262,18 +261,20 @@ class OptimizationResultStorage:
         df.to_csv(run_dir / "run_metadata.csv", index=False)
         logger.debug("Saved run metadata")
 
-    def _save_price_data(self, forecasts: list[ForecastOutput], run_dir: Path, run_id: str):
+    def _save_price_data(self, forecasts: list[OptimizationInput], run_dir: Path, run_id: str):
         """Save price forecast data."""
         if not forecasts:
             return
 
         price_data = []
         for forecast_idx, forecast in enumerate(forecasts):
-            df = forecast.forecast_df.copy()
-            df["run_id"] = run_id
-            df["forecast_id"] = forecast_idx
-            df["timestep"] = range(len(df))
-            price_data.append(df)
+            for traj_idx, traj in enumerate(forecast.trajectories):
+                df = pd.DataFrame({"ds": traj.ds, forecast.quantity_name: traj.prices})
+                df["run_id"] = run_id
+                df["forecast_id"] = forecast_idx
+                df["scenario"] = traj_idx
+                df["timestep"] = range(len(df))
+                price_data.append(df)
 
         combined_df = pd.concat(price_data, ignore_index=True)
         combined_df.to_csv(run_dir / "price_data.csv", index=False)

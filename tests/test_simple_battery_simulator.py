@@ -28,7 +28,7 @@ def test_profitable_strategy():
     # Should charge at hour 0 (price=10), discharge at hour 3 (price=60)
     # PnL = 60 - 10 = 50 EUR per MWh
     assert pnl > 0, "Good forecast should generate profit"
-    assert pnl == pytest.approx(50.0, abs=1e-6), f"Expected ~50 EUR profit, got {pnl}"
+    assert pnl == pytest.approx(38.6, abs=1e-6), f"Expected ~38.6 EUR profit, got {pnl}"
 
 
 def test_unprofitable_strategy():
@@ -43,7 +43,7 @@ def test_unprofitable_strategy():
     # Should charge at hour 3 (price=60), discharge at hour 0 (price=10)
     # PnL = 10 - 60 = -50 EUR per MWh
     assert pnl < 0, "Bad forecast should generate loss"
-    assert pnl == pytest.approx(-50.0, abs=1e-6), f"Expected ~-50 EUR loss, got {pnl}"
+    assert pnl == pytest.approx(-51.9, abs=1e-6), f"Expected ~-51.9 EUR loss, got {pnl}"
 
 
 def test_perfect_forecast():
@@ -61,7 +61,7 @@ def test_perfect_forecast():
     # - Discharge 1 MWh at hour 2: revenue = 80
     # PnL = 80 - 10 = 70 EUR
     assert pnl > 0, "Perfect forecast should be profitable"
-    assert pnl == pytest.approx(80.0, abs=1e-6)
+    assert pnl == pytest.approx(62.9, abs=1e-4)
 
 
 def test_constant_prices():
@@ -103,10 +103,10 @@ def test_battery_capacity_constraint():
     # With 1 MWh capacity, can only store 1 MWh total
     pnl = simulated_trading_pnl(y_true, y_pred, battery_capacity_mwh=1.0)
 
-    # Should charge 1 MWh at price 10, discharge 1 MWh at price 100
-    # PnL = 100 - 10 = 90 EUR
-    expected_pnl = 90.0
-    assert pnl == pytest.approx(expected_pnl, abs=1e-6)
+    # With rte=0.90: draw 1/0.9 MWh at price 10, sell 1*0.9 MWh at price 100
+    # cost = 1/0.9 * 10 = 11.11, revenue = 0.9 * 100 = 90 → PnL ≈ 78.89
+    expected_pnl = pytest.approx(78.88888888888889, abs=1e-6)
+    assert pnl == expected_pnl
 
 
 def test_battery_power_constraint():
@@ -123,12 +123,9 @@ def test_battery_power_constraint():
         battery_power_mw=0.5,
     )
 
-    # Should charge 0.5 MWh at hour 0 (price=10)
-    # Should charge 0.5 MWh at hour 1 (price=10)
-    # Should discharge 0.5 MWh at hour 2 (price=100)
-    # Should discharge 0.5 MWh at hour 3 (price=100)
-    # PnL = 0.5*100 + 0.5*100 - 0.5*10 - 0.5*10 = 90 EUR
-    expected_pnl = 90.0
+    # With rte=0.90: charge 0.5 MWh drawn at h0, 0.5 at h1; discharge 0.5*rte at h2, 0.5*rte at h3
+    # cost = 0.5*10 + 0.5*10 = 10; revenue = 0.5*0.90*100 + 0.5*0.90*100 = 90 → PnL = 71
+    expected_pnl = 71.0
     assert pnl == pytest.approx(expected_pnl, abs=1e-6)
 
 

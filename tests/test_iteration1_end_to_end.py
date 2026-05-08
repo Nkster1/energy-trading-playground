@@ -135,22 +135,21 @@ def test_seasonal_naive_predicts_valid_forecast(mock_price_data):
 
 
 def test_forecast_converts_to_optimization_input(mock_price_data):
-    """Test conversion to OptimizationInputTrajectory."""
+    """Test conversion from ForecastResult to OptimizationInput."""
     train_df, _ = mock_price_data
 
     forecaster = SeasonalNaive(quantity_name="price", seasonal_period=24, freq="1h")
     forecaster.fit(train_df)
     result = forecaster.predict(horizon=24)
 
-    # Convert to optimization input
-    opt_input = result.to_optimization_input()
+    opt_input = result.to_single()
 
-    # Validate structure
     assert opt_input.quantity_name == "price"
-    assert opt_input.freq == "1h"
-    assert opt_input.forecast_df.shape[0] == 24
-    assert "ds" in opt_input.forecast_df.columns
-    assert "price" in opt_input.forecast_df.columns
+    assert opt_input.n_scenarios == 1
+    assert opt_input.n_hours == 24
+    assert opt_input.trajectories[0].freq == "1h"
+    assert len(opt_input.trajectories[0].prices) == 24
+    assert len(opt_input.trajectories[0].ds) == 24
 
 
 def test_pnl_calculation_end_to_end(mock_price_data):

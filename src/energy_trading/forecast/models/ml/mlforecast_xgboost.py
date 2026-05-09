@@ -395,3 +395,381 @@ class MLForecastXGBoostMultiQuantile(IForecaster):
 
 def _nearest_quantile_index(quantiles: tuple[float, ...], target: float) -> int:
     return int(np.argmin([abs(q - target) for q in quantiles]))
+
+
+# Source columns used to compute residual load.
+_RESIDUAL_LOAD_SOURCES = ["demand", "gen_solar", "gen_wind_onshore", "gen_wind_offshore"]
+
+
+class MLForecastXGBoostWithSpikeIndicator(MLForecastXGBoost):
+    """XGBoost forecaster with a binary low-residual-load spike indicator.
+
+    Hypothesis: Low residual load (high renewable penetration) predicts negative
+    or near-zero prices. A binary indicator is more robust than the raw value
+    because it avoids overfitting to the level of the signal.
+
+    Feature: ``low_resid_lag168`` = 1 if residual_load < 20th percentile of
+    trailing 168h window, else 0, shifted by lag-168.
+
+    The lag-168 shift means we look back one week: "was last week's same hour
+    a low-renewable-penetration hour?" This is informative because solar/wind
+    patterns repeat weekly.
+
+    Args:
+        low_percentile: Percentile threshold for low-residual indicator (default 20).
+        All other args forwarded to :class:`MLForecastXGBoost`.
+    """
+
+    _INDICATOR_COL = "low_resid_lag168"
+
+    def __init__(
+        self,
+        quantity_name: str,
+        low_percentile: float = 20.0,
+        **kwargs: Any,
+    ) -> None:
+        self.low_percentile = low_percentile
+
+        caller_covs: list[str] = kwargs.pop("covariate_names", None) or []
+        all_covs = caller_covs + [self._INDICATOR_COL]
+
+        super().__init__(quantity_name=quantity_name, covariate_names=all_covs, **kwargs)
+
+        self._indicator_history: pd.DataFrame | None = None  # last 168 rows of indicator
+
+    @property
+    def model_name(self) -> str:
+        if self._model_name_override:
+            return self._model_name_override
+        return f"XGB-spike-indicator(p{self.low_percentile:.0f},lag168)"
+
+    def _compute_residual_load(self, df: pd.DataFrame) -> pd.Series:
+        demand = df["demand"] if "demand" in df.columns else pd.Series(0.0, index=df.index)
+        solar = df["gen_solar"] if "gen_solar" in df.columns else pd.Series(0.0, index=df.index)
+        wind_on = df["gen_wind_onshore"] if "gen_wind_onshore" in df.columns else pd.Series(0.0, index=df.index)
+        wind_off = df["gen_wind_offshore"] if "gen_wind_offshore" in df.columns else pd.Series(0.0, index=df.index)
+        return demand - solar - wind_on - wind_off
+
+    def _build_indicator(self, df: pd.DataFrame) -> pd.Series:
+        """Compute binary indicator: 1 if residual_load < 20th pctile of trailing 168h."""
+        resid = self._compute_residual_load(df)
+        # Rolling 168h percentile threshold
+        rolling_thresh = resid.rolling(window=168, min_periods=24).quantile(self.low_percentile / 100.0)
+        indicator = (resid < rolling_thresh).astype(float)
+        return indicator
+
+    def fit(self, train_df: pl.DataFrame) -> None:
+        train_pd = train_df.to_pandas() if isinstance(train_df, pl.DataFrame) else train_df.copy()
+
+        if "ds" not in train_pd.columns and "timestamp" in train_pd.columns:
+            train_pd = train_pd.rename(columns={"timestamp": "ds"})
+        train_pd = train_pd.sort_values("ds").reset_index(drop=True)
+
+        indicator = self._build_indicator(train_pd)
+        train_pd[self._INDICATOR_COL] = indicator.shift(168)  # lag-168
+
+        # Drop rows with NaN indicator (first 168+168 = 336 rows)
+        train_pd = train_pd.dropna(subset=[self._INDICATOR_COL]).reset_index(drop=True)
+
+        # Store last 168 rows for predict() — enough to resolve lag-168 for horizon=38
+        self._indicator_history = train_pd.tail(168)[["ds", self._INDICATOR_COL]].copy()
+
+        keep_cols = ["ds", "price"] if "price" in train_pd.columns else ["ds", train_pd.columns[2]]
+        keep_cols = keep_cols + [self._INDICATOR_COL]
+        train_pd_trimmed = train_pd[keep_cols]
+        train_pl = pl.from_pandas(train_pd_trimmed)
+        super().fit(train_pl)
+
+    def predict(self, horizon: int, covariates: pl.DataFrame | None = None) -> ForecastResult:
+        if self._indicator_history is None:
+            raise ValueError("Must call fit() before predict()")
+
+        last_ds = self.forecaster.ts.last_dates[0]
+        future_dates = pd.date_range(start=last_ds, periods=horizon + 1, freq=self.freq)[1:]
+
+        hist = self._indicator_history.set_index("ds")
+
+        future_cov_rows = []
+        for future_ts in future_dates:
+            lagged_ts = future_ts - pd.Timedelta(hours=168)
+            col_key = self._INDICATOR_COL
+            if lagged_ts in hist.index:
+                val = float(hist.loc[lagged_ts, col_key])
+            else:
+                val = float(hist[col_key].iloc[-1])
+            future_cov_rows.append({"ds": future_ts, col_key: val})
+
+        cov_pd = pd.DataFrame(future_cov_rows)
+
+        if covariates is not None:
+            extra_pd = covariates.to_pandas() if isinstance(covariates, pl.DataFrame) else covariates
+            cov_pd = cov_pd.merge(extra_pd, on="ds", how="left")
+
+        cov_pl = pl.from_pandas(cov_pd)
+        return super().predict(horizon=horizon, covariates=cov_pl)
+
+
+class MLForecastXGBoostWithResidualLoad(MLForecastXGBoost):
+    """XGBoost forecaster that uses residual load as a single composite covariate.
+
+    Residual load = demand - gen_solar - gen_wind_onshore - gen_wind_offshore.
+
+    This captures the supply-demand balance in a single noise-reduced signal.
+    Raw generation lags were found to hurt PnL in summer (iteration 1 of this
+    direction) because day-to-day variability is high. Residual load integrates
+    the four raw series into one variable that directly reflects the merit-order
+    balance: high residual load → expensive conventional generation is needed →
+    high prices.
+
+    Lag-24 and lag-168 of residual load are added as exogenous features.
+
+    For DMS with H=24, at prediction origin t, the lag-24 value for future
+    hour t+h equals residual_load[t+h-24] = residual_load[t-(24-h)], which
+    is always within the training window (no leakage).
+
+    Args:
+        resid_lags: Lag offsets for residual load feature. Default: [24, 168].
+        All other args forwarded to :class:`MLForecastXGBoost`.
+    """
+
+    def __init__(
+        self,
+        quantity_name: str,
+        resid_lags: list[int] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        self.resid_lags = resid_lags or [24, 168]
+
+        resid_cov_names = [f"residual_load_lag{lag}" for lag in self.resid_lags]
+
+        caller_covs: list[str] = kwargs.pop("covariate_names", None) or []
+        all_covs = caller_covs + resid_cov_names
+
+        super().__init__(quantity_name=quantity_name, covariate_names=all_covs, **kwargs)
+
+        self._resid_history: pd.DataFrame | None = None  # last max(resid_lags) rows
+
+    @property
+    def model_name(self) -> str:
+        if self._model_name_override:
+            return self._model_name_override
+        return f"XGB-residload(lags={self.resid_lags})"
+
+    def _compute_residual_load(self, df: pd.DataFrame) -> pd.Series:
+        """Compute residual_load = demand - renewable generation sum."""
+        demand = df["demand"] if "demand" in df.columns else pd.Series(0.0, index=df.index)
+        solar = df["gen_solar"] if "gen_solar" in df.columns else pd.Series(0.0, index=df.index)
+        wind_on = df["gen_wind_onshore"] if "gen_wind_onshore" in df.columns else pd.Series(0.0, index=df.index)
+        wind_off = df["gen_wind_offshore"] if "gen_wind_offshore" in df.columns else pd.Series(0.0, index=df.index)
+        return demand - solar - wind_on - wind_off
+
+    def _add_residual_lag_cols(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Append lag columns for residual_load to df (sorted ascending by time)."""
+        df = df.copy()
+        df["residual_load"] = self._compute_residual_load(df)
+        for lag in self.resid_lags:
+            df[f"residual_load_lag{lag}"] = df["residual_load"].shift(lag)
+        return df
+
+    def fit(self, train_df: pl.DataFrame) -> None:
+        """Fit with residual load lag features appended to the training frame."""
+        train_pd = train_df.to_pandas() if isinstance(train_df, pl.DataFrame) else train_df.copy()
+
+        if "ds" not in train_pd.columns and "timestamp" in train_pd.columns:
+            train_pd = train_pd.rename(columns={"timestamp": "ds"})
+        train_pd = train_pd.sort_values("ds").reset_index(drop=True)
+
+        train_pd = self._add_residual_lag_cols(train_pd)
+
+        # Drop rows where any residual lag is NaN (first max_lag rows)
+        resid_lag_cols = [f"residual_load_lag{lag}" for lag in self.resid_lags]
+        train_pd = train_pd.dropna(subset=resid_lag_cols).reset_index(drop=True)
+
+        # Store last max_lag rows of residual_load for predict()
+        max_lag = max(self.resid_lags)
+        self._resid_history = train_pd.tail(max_lag)[["ds", "residual_load"]].copy()
+
+        # Pass clean DataFrame (without raw source cols — they confuse MLForecast's feature set)
+        # Keep only the columns MLForecast needs: ds, price/y, covariate lag cols
+        keep_extra = [c for c in resid_lag_cols if c in train_pd.columns]
+        base_cols = ["ds", "price"] if "price" in train_pd.columns else ["ds", train_pd.columns[2]]
+        # Also keep any other existing covariates from callers (not residual_load itself)
+        caller_extra = [c for c in self.covariate_names if c not in resid_lag_cols and c in train_pd.columns]
+        cols_to_keep = base_cols + caller_extra + keep_extra + [
+            c for c in _RESIDUAL_LOAD_SOURCES if c in train_pd.columns
+        ]
+        cols_to_keep = list(dict.fromkeys(cols_to_keep))  # deduplicate preserving order
+        train_pd_trimmed = train_pd[cols_to_keep]
+
+        train_pl = pl.from_pandas(train_pd_trimmed)
+        super().fit(train_pl)
+
+    def predict(self, horizon: int, covariates: pl.DataFrame | None = None) -> ForecastResult:
+        """Predict with residual load lag covariates derived from stored history."""
+        if self._resid_history is None:
+            raise ValueError("Must call fit() before predict()")
+
+        last_ds = self.forecaster.ts.last_dates[0]
+        future_dates = pd.date_range(start=last_ds, periods=horizon + 1, freq=self.freq)[1:]
+
+        resid_hist = self._resid_history.set_index("ds")
+
+        future_cov_rows = []
+        for future_ts in future_dates:
+            row: dict[str, Any] = {"ds": future_ts}
+            for lag in self.resid_lags:
+                lagged_ts = future_ts - pd.Timedelta(hours=lag)
+                col_key = f"residual_load_lag{lag}"
+                if lagged_ts in resid_hist.index:
+                    row[col_key] = float(resid_hist.loc[lagged_ts, "residual_load"])
+                else:
+                    row[col_key] = float(resid_hist["residual_load"].iloc[-1])
+            future_cov_rows.append(row)
+
+        resid_cov_df = pd.DataFrame(future_cov_rows)
+
+        if covariates is not None:
+            cov_pd = covariates.to_pandas() if isinstance(covariates, pl.DataFrame) else covariates
+            resid_cov_df = resid_cov_df.merge(cov_pd, on="ds", how="left")
+
+        cov_pl = pl.from_pandas(resid_cov_df)
+        return super().predict(horizon=horizon, covariates=cov_pl)
+
+
+# Physical covariate columns available in the standard market data file.
+_PHYSICAL_COLS = ["gen_solar", "gen_wind_onshore", "gen_wind_offshore", "demand"]
+
+
+class MLForecastXGBoostWithPhysics(MLForecastXGBoost):
+    """XGBoost forecaster that adds physical merit-order covariates as lag features.
+
+    The standard market data contains four physical price-driving signals with no
+    missing values: solar generation, onshore wind, offshore wind, and demand. These
+    are fundamental merit-order inputs that the pure lag-based model cannot easily
+    learn from price history alone (e.g. Easter solar surge, summer wind patterns).
+
+    For the Direct Multi-Step strategy forecasting H=24 hours ahead, at prediction
+    origin ``t``, the lag-24 physical value for future hour ``t+h`` (h=1..24) equals
+    the physically observed value at ``t+h-24`` = ``t-(24-h)``, which lies in the
+    interval [t-23, t] — always inside the training window. No future physical data
+    is required.
+
+    Additionally lag-168 (same weekday/hour last week) is added to capture weekly
+    seasonality in renewable output.
+
+    Args:
+        physical_cols: Physical covariate column names to include (default: solar,
+            wind onshore/offshore, demand).
+        physical_lags: Lag offsets to compute for each physical covariate.
+        All other args forwarded to :class:`MLForecastXGBoost`.
+    """
+
+    def __init__(
+        self,
+        quantity_name: str,
+        physical_cols: list[str] | None = None,
+        physical_lags: list[int] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        self.physical_cols = physical_cols or _PHYSICAL_COLS
+        self.physical_lags = physical_lags or [24, 168]
+
+        # Build covariate names for these lagged physical features
+        phys_cov_names = [
+            f"{col}_lag{lag}" for col in self.physical_cols for lag in self.physical_lags
+        ]
+
+        # Merge with any caller-supplied covariate_names
+        caller_covs: list[str] = kwargs.pop("covariate_names", None) or []
+        all_covs = caller_covs + phys_cov_names
+
+        super().__init__(quantity_name=quantity_name, covariate_names=all_covs, **kwargs)
+
+        # Will be populated during fit() for use in predict()
+        self._phys_history: pd.DataFrame | None = None  # last max(physical_lags) rows
+
+    @property
+    def model_name(self) -> str:
+        if self._model_name_override:
+            return self._model_name_override
+        return f"XGB-physics(lags={self.physical_lags})"
+
+    def _add_physical_lags(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Compute lagged physical covariate columns and append to df.
+
+        df must be sorted by time (ascending) and contain all columns in
+        ``self.physical_cols``.
+        """
+        df = df.copy()
+        for col in self.physical_cols:
+            if col not in df.columns:
+                # Skip silently — caller may not have this covariate
+                for lag in self.physical_lags:
+                    df[f"{col}_lag{lag}"] = np.nan
+                continue
+            for lag in self.physical_lags:
+                df[f"{col}_lag{lag}"] = df[col].shift(lag)
+        return df
+
+    def fit(self, train_df: pl.DataFrame) -> None:
+        """Fit with physical covariate lags appended to the training frame."""
+        # Convert to pandas for lag computation (train_df must include physical cols)
+        train_pd = train_df.to_pandas() if isinstance(train_df, pl.DataFrame) else train_df.copy()
+
+        # Ensure sorted by time
+        if "ds" not in train_pd.columns and "timestamp" in train_pd.columns:
+            train_pd = train_pd.rename(columns={"timestamp": "ds"})
+        train_pd = train_pd.sort_values("ds").reset_index(drop=True)
+
+        # Compute physical lags; NaN rows at the start are dropped before passing to MLForecast
+        train_pd = self._add_physical_lags(train_pd)
+        phys_lag_cols = [f"{col}_lag{lag}" for col in self.physical_cols for lag in self.physical_lags]
+        existing_phys_cols = [c for c in phys_lag_cols if c in train_pd.columns]
+        if existing_phys_cols:
+            train_pd = train_pd.dropna(subset=existing_phys_cols).reset_index(drop=True)
+
+        # Store the last max_lag rows of physical covariates for predict()
+        max_lag = max(self.physical_lags)
+        self._phys_history = train_pd.tail(max_lag)[["ds"] + self.physical_cols].copy()
+
+        # Convert back to Polars for the parent fit
+        train_pl = pl.from_pandas(train_pd)
+        super().fit(train_pl)
+
+    def predict(self, horizon: int, covariates: pl.DataFrame | None = None) -> ForecastResult:
+        """Predict with physical lag covariates derived from stored history."""
+        if self._phys_history is None:
+            raise ValueError("Must call fit() before predict()")
+
+        # Build future timestamps (same logic as parent)
+        last_ds = self.forecaster.ts.last_dates[0]
+        future_dates = pd.date_range(start=last_ds, periods=horizon + 1, freq=self.freq)[1:]
+
+        # For future timestamp t+h, lag-L physical value = physical[t+h-L]
+        # We need to look up each future timestamp's lagged physical value from history.
+        phys_hist = self._phys_history.set_index("ds")
+
+        future_cov_rows = []
+        for future_ts in future_dates:
+            row: dict[str, Any] = {"ds": future_ts}
+            for col in self.physical_cols:
+                for lag in self.physical_lags:
+                    lagged_ts = future_ts - pd.Timedelta(hours=lag)
+                    col_key = f"{col}_lag{lag}"
+                    if lagged_ts in phys_hist.index and col in phys_hist.columns:
+                        row[col_key] = float(phys_hist.loc[lagged_ts, col])
+                    else:
+                        # Fallback: use the last known value
+                        row[col_key] = float(phys_hist[col].iloc[-1]) if col in phys_hist.columns else np.nan
+            future_cov_rows.append(row)
+
+        phys_cov_df = pd.DataFrame(future_cov_rows)
+        cov_pl = pl.from_pandas(phys_cov_df)
+
+        # Merge with any caller-supplied covariates
+        if covariates is not None:
+            cov_pd = covariates.to_pandas() if isinstance(covariates, pl.DataFrame) else covariates
+            phys_cov_df = phys_cov_df.merge(cov_pd, on="ds", how="left")
+            cov_pl = pl.from_pandas(phys_cov_df)
+
+        return super().predict(horizon=horizon, covariates=cov_pl)

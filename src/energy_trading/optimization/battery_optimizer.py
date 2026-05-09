@@ -25,11 +25,28 @@ class BatteryOptimizer:
     Solves a single MILP over all scenarios simultaneously.
     Single trajectory = deterministic; multiple trajectories = stochastic
     (objective averaged across scenarios).
+
+    When ``two_stage=True``, the optimizer enforces that the first hour's
+    charge, discharge, and indicator decisions are identical across all
+    scenarios (the "here-and-now" constraint in a two-stage stochastic
+    program).  Only the recourse decisions for hours 1..H-1 are allowed
+    to differ per scenario.
+
+    When ``two_stage=False`` (default, backward-compatible), each scenario
+    has fully independent decision variables — the objective is still
+    averaged but there is no non-anticipativity constraint.
     """
 
-    def __init__(self, batteries: list[BatterySpec], optimization_input: OptimizationInput):
+    def __init__(
+        self,
+        batteries: list[BatterySpec],
+        optimization_input: OptimizationInput,
+        *,
+        two_stage: bool = False,
+    ):
         self.batteries = batteries
         self.optimization_input = optimization_input
+        self.two_stage = two_stage
 
         self.n_scenarios = optimization_input.n_scenarios
         self.n_batteries = len(batteries)
@@ -86,6 +103,33 @@ class BatteryOptimizer:
                     u = self.indicator_vars[s][b][h]
                     model.add_linear_constraint(c - M * u, poi.Leq, 0.0, name=f"cexcl_{s}_{b}_{h}")
                     model.add_linear_constraint(d + M * u - M, poi.Leq, 0.0, name=f"dexcl_{s}_{b}_{h}")
+
+        # Two-stage non-anticipativity: first hour must be identical across all scenarios.
+        # Only added when two_stage=True and there are multiple scenarios.
+        if self.two_stage and self.n_scenarios > 1:
+            for s in range(1, self.n_scenarios):
+                for b in range(self.n_batteries):
+                    # charge[s, b, 0] = charge[0, b, 0]
+                    model.add_linear_constraint(
+                        self.charge_vars[s][b][0] - self.charge_vars[0][b][0],
+                        poi.Eq,
+                        0.0,
+                        name=f"nonanticip_charge_{s}_{b}",
+                    )
+                    # discharge[s, b, 0] = discharge[0, b, 0]
+                    model.add_linear_constraint(
+                        self.discharge_vars[s][b][0] - self.discharge_vars[0][b][0],
+                        poi.Eq,
+                        0.0,
+                        name=f"nonanticip_discharge_{s}_{b}",
+                    )
+                    # indicator[s, b, 0] = indicator[0, b, 0]  (integer linking constraint)
+                    model.add_linear_constraint(
+                        self.indicator_vars[s][b][0] - self.indicator_vars[0][b][0],
+                        poi.Eq,
+                        0.0,
+                        name=f"nonanticip_indicator_{s}_{b}",
+                    )
 
     def _build_objective(self, model: highs.Model) -> None:
         total_expr = None

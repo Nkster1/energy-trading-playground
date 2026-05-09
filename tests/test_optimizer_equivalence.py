@@ -104,3 +104,63 @@ def test_multiscenario_shape():
     assert result.soc.shape == (2, 1, 24)
     assert result.charge.shape == (2, 1, 24)
     assert result.discharge.shape == (2, 1, 24)
+
+
+def test_two_stage_nonanticipatory_first_hour():
+    """two_stage=True: all scenarios must have the same charge/discharge in hour 0."""
+    # Use two scenarios with very different price profiles so that without the constraint
+    # they would make different decisions at h=0.
+    # Scenario 0: cheap at h=0 (should charge), scenario 1: expensive at h=0 (should discharge).
+    prices_a = [5.0, 95.0] * 12   # cheap first → wants to charge at h=0
+    prices_b = [95.0, 5.0] * 12   # expensive first → wants to discharge at h=0
+    traj_a = _make_trajectory(prices_a)
+    traj_b = _make_trajectory(prices_b)
+    opt_input = OptimizationInput(trajectories=[traj_a, traj_b])
+    battery = _make_battery()
+
+    result = BatteryOptimizer(batteries=[battery], optimization_input=opt_input, two_stage=True).solve()
+
+    # Both scenarios must have the same first-hour charge and discharge
+    assert abs(result.charge[0, 0, 0] - result.charge[1, 0, 0]) < 1e-6, (
+        f"Non-anticipativity violated for charge at h=0: "
+        f"s0={result.charge[0, 0, 0]:.6f}, s1={result.charge[1, 0, 0]:.6f}"
+    )
+    assert abs(result.discharge[0, 0, 0] - result.discharge[1, 0, 0]) < 1e-6, (
+        f"Non-anticipativity violated for discharge at h=0: "
+        f"s0={result.discharge[0, 0, 0]:.6f}, s1={result.discharge[1, 0, 0]:.6f}"
+    )
+
+
+def test_two_stage_recourse_can_differ():
+    """two_stage=True: scenarios may differ for hours > 0 (recourse freedom)."""
+    prices_a = [5.0, 95.0] * 12
+    prices_b = [95.0, 5.0] * 12
+    traj_a = _make_trajectory(prices_a)
+    traj_b = _make_trajectory(prices_b)
+    opt_input = OptimizationInput(trajectories=[traj_a, traj_b])
+    battery = _make_battery()
+
+    result = BatteryOptimizer(batteries=[battery], optimization_input=opt_input, two_stage=True).solve()
+
+    # Scenarios should diverge after hour 0 — check at least one later hour differs
+    later_hours = range(1, len(prices_a))
+    any_differ = any(
+        abs(result.charge[0, 0, h] - result.charge[1, 0, h]) > 1e-4
+        or abs(result.discharge[0, 0, h] - result.discharge[1, 0, h]) > 1e-4
+        for h in later_hours
+    )
+    assert any_differ, "Expected scenarios to diverge after h=0 but all recourse decisions matched"
+
+
+def test_two_stage_default_false_is_backward_compatible():
+    """Default two_stage=False behaves identically to the original optimizer."""
+    prices = [10.0, 90.0] * 12
+    traj = _make_trajectory(prices)
+    opt_input = OptimizationInput(trajectories=[traj])
+    battery = _make_battery()
+
+    result_default = BatteryOptimizer(batteries=[battery], optimization_input=opt_input).solve()
+    result_explicit = BatteryOptimizer(batteries=[battery], optimization_input=opt_input, two_stage=False).solve()
+
+    np.testing.assert_allclose(result_default.charge, result_explicit.charge, atol=1e-8)
+    np.testing.assert_allclose(result_default.discharge, result_explicit.discharge, atol=1e-8)

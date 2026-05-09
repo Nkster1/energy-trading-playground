@@ -61,6 +61,79 @@ def greedy_pnl(
     return -total_cost
 
 
+def quantile_filtered_greedy_pnl(
+    actual_prices: np.ndarray,
+    point_forecast: np.ndarray,
+    q20_forecast: np.ndarray,
+    q80_forecast: np.ndarray,
+    battery: BatterySpec,
+    trading_fraction: float = 0.33,
+) -> float:
+    """Quantile-filtered greedy battery PnL.
+
+    Uses lower-quantile (q20) to select robust charge hours and upper-quantile (q80)
+    to select robust discharge hours, reducing the risk of acting on hours that look
+    cheap/expensive in expectation but are noisy.
+
+    Charge decision: rank hours by q20 (pessimistic price). The cheapest trading_fraction
+    of hours by q20 are charge candidates — these are cheap even in a bad scenario.
+
+    Discharge decision: rank hours by q80 (optimistic price). The most expensive
+    trading_fraction of hours by q80 are discharge candidates — these are expensive
+    even in an optimistic scenario.
+
+    Both thresholds are still computed from q20/q80 percentiles respectively, so the
+    selection criterion is the same percentile cut but applied to the quantile series.
+
+    Args:
+        actual_prices: Realized prices (EUR/MWh), shape (H,).
+        point_forecast: Point forecast prices, shape (H,). Used as tiebreaker only.
+        q20_forecast: 20th-percentile forecast, shape (H,). Used for charge selection.
+        q80_forecast: 80th-percentile forecast, shape (H,). Used for discharge selection.
+        battery: Battery physical parameters.
+        trading_fraction: Fraction of hours to use for charge and discharge (default 0.33).
+
+    Returns:
+        Net PnL in EUR (positive = profit).
+    """
+    n = len(actual_prices)
+    if n == 0 or len(point_forecast) != n:
+        return 0.0
+
+    n_select = max(1, int(np.ceil(n * trading_fraction)))
+    rte = battery.eff_charge * battery.eff_discharge
+
+    # Charge: select hours where q20 is in the bottom trading_fraction
+    charge_threshold = np.percentile(q20_forecast, trading_fraction * 100)
+    charge_idx_all = np.where(q20_forecast <= charge_threshold)[0]
+    charge_idx = charge_idx_all[np.argsort(q20_forecast[charge_idx_all])][:n_select]
+
+    # Discharge: select hours where q80 is in the top trading_fraction
+    discharge_threshold = np.percentile(q80_forecast, 100 - trading_fraction * 100)
+    discharge_idx_all = np.where(q80_forecast >= discharge_threshold)[0]
+    discharge_idx = discharge_idx_all[np.argsort(q80_forecast[discharge_idx_all])[::-1]][:n_select]
+
+    soc = 0.0
+    total_cost = 0.0
+    max_e = battery.max_charge_power_mw
+
+    for idx in charge_idx:
+        headroom = (battery.capacity_mwh - soc) / rte
+        drawn = min(max_e, headroom)
+        if drawn > 0:
+            soc += drawn * rte
+            total_cost += drawn * actual_prices[idx]
+
+    for idx in discharge_idx:
+        available = min(battery.max_discharge_power_mw, soc)
+        if available > 0:
+            sold = available * rte
+            soc -= available
+            total_cost -= sold * actual_prices[idx]
+
+    return -total_cost
+
+
 def mip_pnl(
     actual_prices: np.ndarray,
     charge: np.ndarray,

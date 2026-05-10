@@ -170,3 +170,99 @@ $$
 Both metrics share the key property that **forecast accuracy (MAE, WAPE) is a poor proxy**. What matters is the **rank correlation** between $\hat{p}$ and $p^*$ — specifically whether the model correctly identifies which hours are in the top and bottom $\tau$ fraction. A model with low MAE that confuses morning peaks with mid-day troughs will earn negative PnL despite good pointwise accuracy.
 
 Formally, a sufficient condition for $\Pi^{\text{greedy}} = \Pi^{\text{perfect}}$ is that the ranking induced by $\hat{p}$ is identical to that induced by $p^*$ restricted to $\mathcal{C} \cup \mathcal{D}$. The gap $\Pi^{\text{perfect}} - \Pi^{\text{MIP}}$ measures how much forecast error costs relative to the oracle upper bound.
+
+---
+
+## 4. Causal price model and the merit-order stack
+
+### 4.1 Residual demand
+
+European day-ahead prices are set by the marginal cost of the last plant dispatched to meet demand. The key input is **residual demand**: demand that must be met by dispatchable (non-renewable) plants.
+
+$$
+rd_t = \text{demand}_t - \sum_{\text{RENEWABLES}} \text{gen}_{i,t} - \text{net\_import}_t
+$$
+
+where RENEWABLES includes solar, wind onshore, wind offshore, run-of-river hydro, biomass, and other uncensored sources. Net import is positive when DE/LU imports from neighbours.
+
+### 4.2 Merit-order price synthesis
+
+The supply stack is ordered by marginal cost (EUR/MWh): renewables ≈ 0, lignite ~15, hard coal ~25, gas ~50–80, oil ~100+. The day-ahead price equals the marginal cost of the last plant needed to fill residual demand.
+
+In practice, the full plant-level stack is hard to calibrate (fuel spot prices change daily, plant outages are not always public). An empirical alternative is to fit the residual-demand-to-price function directly from historical data:
+
+$$
+\hat{p}_t = g(rd_t, \text{quarter}_t)
+$$
+
+where $g$ is a piecewise-constant function: residual demand is binned into 20 equal-frequency quantile buckets, and the median price within each bucket is used as the prediction. Separate curves are fitted per calendar quarter (Q1–Q4) to capture time-varying merit order (gas prices, CO2 permit costs, seasonal hydro availability). This **QuarterConditionedResidualPriceCurve** achieves 26.0% WAPE — matching the full physics-based supply stack at a fraction of the complexity.
+
+### 4.3 Key motivation: a dynamic price curve for scenario analysis
+
+The merit-order stack enables a *dynamic price curve driven directly by physical inputs*. Each scenario in a stochastic dispatch is a joint draw of (generation per plant type, demand); a piecewise-linear cost function maps the supply/demand gap to a price for that scenario.
+
+This makes the model directly extensible in two ways that a black-box regression on price cannot match:
+
+**Sensitivity analysis.** Any physical input can be shocked: what if solar generation is 30% lower than forecast due to unexpected cloud cover? What if there is an unexpected demand spike of 5 GW in a cold snap? What if a 2 GW gas plant goes offline for maintenance? Each scenario produces a distinct price path via the merit-order function, and the optimizer hedges dispatch decisions across all scenarios jointly.
+
+**Causal interpretability.** Unlike a regression on price, the merit-order stack makes the *mechanism* explicit. Forecast errors can be attributed to a specific cause (e.g., "wind underestimate → 3 GW higher residual demand → moved into the gas segment of the stack → €15/MWh price underestimate"). This attribution is impossible with direct price models.
+
+Calibrating the full stack requires better marginal-cost data (gas spot prices, CO2 allowances, plant-level availability). Once calibrated, it enables a direct stochastic dispatch loop: for each scenario s, run `price_s = merit_order(demand_s, gen_s)`, then solve the non-anticipative MIP across all s jointly. This is the long-term target of the `nwp_causal_pipeline` research direction.
+
+---
+
+## 5. Stochastic formulation
+
+### 5.1 Full non-anticipativity
+
+In a stochastic program with $S$ price scenarios, the first-stage decisions (charge/discharge schedule before uncertainty resolves) must be identical across all scenarios. The correct non-anticipativity constraint is:
+
+$$
+u_{s,b,h} = u_{0,b,h}, \quad v_{s,b,h} = v_{0,b,h} \qquad \forall\, s, b, h
+$$
+
+where scenario $s=0$ is the reference scenario. All scenarios share the same physical schedule.
+
+**Theorem (linear PnL equivalence):** For a linear PnL objective (no CVaR), full non-anticipativity over $S$ price scenarios is *exactly equivalent* to solving the deterministic problem on the mean price $\bar{p}_h = \frac{1}{S}\sum_s p_{s,h}$. The difference in realized PnL is identically zero regardless of the scenario distribution. This was verified empirically (0.000000 EUR difference across multiple test windows).
+
+**Implication:** generating price scenarios only adds value when combined with a non-linear objective that treats upside and downside asymmetrically.
+
+### 5.2 CVaR extension
+
+**Conditional Value at Risk (CVaR)** at confidence level $\alpha \in (0,1)$ is the expected PnL in the worst $(1-\alpha)$ fraction of scenarios. The CVaR-augmented objective:
+
+$$
+\max \quad \mathbb{E}[\Pi] - \lambda \cdot \text{CVaR}_\alpha(-\Pi), \qquad \lambda \in [0, 1],\; \alpha \in (0, 1)
+$$
+
+breaks the mean-price equivalence because it penalises bad-tail scenarios more than good-tail scenarios. For $\lambda > 0$, the optimizer accepts a lower mean PnL in exchange for a better worst-case outcome. For $\lambda = 0$ the formula reduces to the deterministic mean-price case (correctness check).
+
+**When CVaR adds practical value:** (a) the price distribution has fat tails (spike-driven markets do); (b) the scenario distribution is well-calibrated to the true price distribution; (c) the penalty parameter $\lambda$ is tuned to the operator's risk tolerance.
+
+**Planned ablation:** $\lambda \in \{0.1, 0.2\}$ vs deterministic MIP, $\alpha = 0.9$, same 10-fold walk-forward protocol. Stop condition: if CVaR improvement < 2 pp PnL capture vs deterministic, omit from the final evaluation.
+
+### 5.3 Scenario structure for the merit-order stack
+
+Each scenario $s$ is a joint draw from the forecast distribution of all physical inputs:
+
+$$
+s = \bigl(\text{gen\_solar}_s,\; \text{gen\_wind\_onshore}_s,\; \text{gen\_wind\_offshore}_s,\; \text{demand}_s,\; \text{marginal\_costs}_s\bigr)
+$$
+
+The merit-order function maps each scenario to a price path: $\text{price}_{s,h} = f(rd_{s,h}, \text{quarter}_h)$. The non-anticipative stochastic MIP then optimises dispatch across all scenario price paths jointly, respecting the shared first-stage constraint.
+
+---
+
+## 6. Forecast evaluation hierarchy
+
+When evaluating forecasters for battery dispatch, metrics matter in the following order:
+
+| Metric | Relevance to PnL | Why |
+|---|---|---|
+| Spearman $\rho$ (rank correlation) | High | Directly measures whether model correctly orders hours by price level |
+| WAPE / MAE | Medium | Captures level error; less relevant than ordering |
+| RMSE | Low | Penalises outliers quadratically; spike hours are signal, not noise |
+
+**Key insight from the causal direction:** even 27% WAPE on price synthesis (a seemingly good number) produces only 21% PnL capture in end-to-end dispatch. The reason is that the synthesis errors are correlated with the dispatch decision: residual demand prediction errors are largest precisely during the spike hours that determine most of the PnL. Pointwise accuracy on median-price hours contributes almost nothing to trading performance.
+
+The correct evaluation loop is: fit forecaster → run MIP/greedy dispatch → compare realized PnL vs locked baseline. WAPE/RMSE are useful development diagnostics but should never be the final criterion for model selection.

@@ -121,7 +121,8 @@ class RandomForestForecaster(IForecaster):
         # Populated after fit()
         self._models: list[RandomForestRegressor] = []
         self._feature_names: list[str] = []
-        self._last_window: pl.DataFrame | None = None  # last 168 rows for predict()
+        self._last_window: pl.DataFrame | None = None  # last rows (post feature-build) for predict()
+        self._last_window_raw: pl.DataFrame | None = None  # last rows (pre feature-build) for predict()
         self._is_fitted: bool = False
 
     @property
@@ -199,9 +200,12 @@ class RandomForestForecaster(IForecaster):
             model.fit(x_h, y_h)
             self._models.append(model)
 
-        # Store the last max(168, max_horizon) rows for use in predict()
+        # Store the last max(168, max_horizon) rows for use in predict().
+        # _last_window_raw keeps the input columns (including any NWP source columns)
+        # before feature building, so predict() can rebuild features correctly.
         tail_size = max(168, self.max_horizon)
         self._last_window = df.tail(tail_size)
+        self._last_window_raw = train_df.sort("ds").tail(tail_size)
         self._is_fitted = True
 
     # ------------------------------------------------------------------
@@ -237,8 +241,10 @@ class RandomForestForecaster(IForecaster):
         ).cast(ds_dtype)
 
         # Build features at the forecast ORIGIN (last row of training window).
+        # Use the raw window (pre-feature-build) so NWP source columns are available.
         # Same DMS strategy as RidgeForecaster.
-        origin_df = self._build_features(self._last_window.select(["ds", self.quantity_name]))
+        raw_window = self._last_window_raw if self._last_window_raw is not None else self._last_window.select(["ds", self.quantity_name])
+        origin_df = self._build_features(raw_window)
         origin_features = origin_df.tail(1).select(self._feature_names).to_numpy().astype(np.float64)
 
         # Replace NaN features with 0

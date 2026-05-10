@@ -1,199 +1,187 @@
-# Experimentation: XGBoost for Battery Arbitrage Forecasting
+# Experimentation Log: Battery Energy Arbitrage
 
-This document records the investigation into why the XGBoost forecaster underperformed relative to statistical baselines, the root causes identified, the fixes applied, and the results of a loss-function ablation study.
+A battery earns money by buying cheap electricity and selling it dear. The better the forecast of when prices will be high and low, the better the dispatch decisions — and the more money the battery makes. This log traces the research directions taken to improve that forecast and that dispatch, from the initial failure of XGBoost through to a causal merit-order model grounded in physics.
 
 ---
 
-## 1. Baseline failure: what was wrong
+## Summary: all directions at a glance
 
-An initial walk-forward backtest (90-day train window, 14-day backtest, Sep 2025) with `lags=[1,2,3,24,168]` produced the following results:
-
-| Model | MIP PnL (EUR) | WAPE |
+| Direction | Final result | Status |
 |---|---|---|
-| PerfectForecast (oracle) | 7 091 | 0.0% |
-| SeasonalNaive | 6 859 | 36.1% |
-| MSTL | 6 019 | 34.1% |
-| SARIMAX | 2 386 | 42.2% |
-| XGBoost (original) | −1 575 | 57.7% |
+| Locked baseline (XGBoost + residual_load lag-168) | **90.76% PnL capture** (2,913.91 EUR/fold) | Current best |
+| Direct XGBoost ablation (Sep 2025) | 96.0% of SeasonalNaive (−51 EUR) | Complete |
+| MIP vs greedy dispatch | MIP doubles greedy PnL (+100%) | Complete |
+| Causal merit-order pipeline | 21.39% PnL capture | Complete |
+| NWP + residual-demand curve fixes | Solar WAPE 53.9% → 37.5%; ongoing | **Ongoing** |
 
-XGBoost had the worst WAPE **and** destroyed 8 434 EUR relative to a seasonal naive baseline. Critically, its mean Spearman rank correlation with actual prices was **−0.47** — the model was actively inverting the within-day price ordering, charging when prices were high and discharging when they were low.
+The perfect-forecast upper bound is **3,210.39 EUR/fold**; the locked baseline is **2,764.56 EUR/fold** (85.76%).
 
-### Root cause 1: lag misalignment in Direct Multi-Step (DMS)
-
-MLForecast's DMS strategy trains one model per forecast horizon $h$. All lag features are anchored to the forecast **origin** (last known value), not to each target timestamp. The consequence is:
-
-> To capture "same hour yesterday" for horizon $h$, the required lag is $24 - h$, not $24$.
-
-With `lags=[1,2,3,24,168]`, none of the lags $\{23, 22, \dots, 4\}$ are present. For every horizon $h \in [1, 23]$, the model has no feature that corresponds to the actual price at the same hour of the previous day. The lag-24 feature always points to price at origin $- 24\text{h}$ — the same absolute timestamp regardless of which hour is being forecast — making it useless for within-day discrimination.
-
-The table below shows which lag is needed for daily seasonality at each horizon, and whether it was present in the original configuration:
-
-| Horizon $h$ | Required lag ($24-h$) | In `[1,2,3,24,168]`? |
-|---|---|---|
-| 1 | 23 | No |
-| 6 | 18 | No |
-| 12 | 12 | No |
-| 21 | 3 | **Yes** |
-| 22 | 2 | **Yes** |
-| 23 | 1 | **Yes** |
-
-Only horizons 21–23 (the three hours before midnight) had access to a lag that could anchor the previous day's same-hour price. All other horizons learned from misaligned features, producing forecasts with inverted intra-day structure.
-
-### Root cause 2: data starvation
-
-DMS trains 24 separate models. With a 90-day training window and a lag-168 burn-in of 7 days, each horizon model had approximately 83 usable samples. With `max_depth=4` and `n_estimators=50`, trees overfit to noise in the small training folds and generalised poorly to the test period.
-
-### Root cause 3: raw integer hour encoding
-
-The original configuration used `date_features=["hour", "dayofweek", ...]` which passes hour as a raw integer $\in \{0, \dots, 23\}$. Tree models split on thresholds and cannot learn that hour 23 and hour 0 are temporally adjacent. The cyclic boundary is invisible.
+![Model comparison across ablation variants](docs/backtest_sep_29/model_metric_comparison.png)
 
 ---
 
-## 2. Fixes applied
+## 1. Baseline: why XGBoost initially failed [Sep 2025]
 
-### Fix 1: dense lag coverage
+**The idea:** train an XGBoost model on historical DE/LU electricity prices to predict day-ahead prices, then use those predictions to decide when a 2 MWh / 1 MW battery should charge and discharge.
 
-The lag set was changed to:
+The first run was a disaster. The mean Spearman rank correlation between predicted and actual prices was **−0.47** — the model was actively inverting the within-day price ordering, charging when prices were high and discharging when they were low. Despite a seemingly reasonable WAPE of 57.7%, it destroyed 8,434 EUR relative to SeasonalNaive (which simply repeats last week's prices).
 
-$$
-\mathcal{L} = \{1, 2, \dots, 24\} \cup \{48, 72, 96, 120, 144, 168, 192\}
-$$
+Three root causes were found:
 
-This guarantees that for every horizon $h \in [1, 24]$, the lag $24 - h \in \mathcal{L}$ exists and provides the "same hour yesterday" feature. The extended set also covers two full weekly cycles at daily resolution.
+**Root cause 1 — lag misalignment.** XGBoost was trained with lags [1, 2, 3, 24, 168]. In MLForecast's Direct Multi-Step (DMS) strategy — where one model is trained per forecast horizon — all lags are anchored to the forecast *origin*, not the target timestamp. To capture "same hour yesterday" at horizon h, you need lag (24 − h), not lag 24. With the original lag set, only horizons 21–23 had a feature pointing to the previous day's same-hour price. All others were learning from misaligned features.
 
-### Fix 2: cyclic time encoding
+**Root cause 2 — data starvation.** DMS trains 24 separate models. With a 90-day training window and a 7-day lag burn-in, each model had ~83 usable samples — far too few for a model with `max_depth=4` and 50 trees.
 
-Raw integer hour and day-of-week features were replaced with sin/cos projections:
+**Root cause 3 — raw integer hour encoding.** Trees split on thresholds and cannot learn that hour 23 and hour 0 are adjacent. Using raw integers for hour-of-day made the daily cycle invisible.
 
-$$
-\text{hour\_sin} = \sin\!\left(\frac{2\pi \cdot h}{24}\right), \quad \text{hour\_cos} = \cos\!\left(\frac{2\pi \cdot h}{24}\right)
-$$
+### Fixes and ablation results
 
-$$
-\text{dow\_sin} = \sin\!\left(\frac{2\pi \cdot d}{7}\right), \quad \text{dow\_cos} = \cos\!\left(\frac{2\pi \cdot d}{7}\right)
-$$
+| Fix | Change |
+|---|---|
+| Dense lag coverage | lags = {1…24} ∪ {48, 72, 96, 120, 144, 168, 192} |
+| Cyclic time encoding | sin/cos(hour), sin/cos(day-of-week) |
+| Stronger regularisation | max_depth 4→3, n_estimators 50→300, reg_lambda=5.0 |
+| Larger training window | 90 days → 365 days |
 
-These are supplied as future-known exogenous features at prediction time, correctly encoding the cyclic structure that tree splits cannot otherwise learn.
+With these fixes, the loss-function ablation showed:
 
-### Fix 3: stronger regularisation
+| Model | MIP PnL (EUR) | vs SeasonalNaive | WAPE | Amplitude ratio (σ̂/σ*) |
+|---|---|---|---|---|
+| SeasonalNaive (baseline) | 6,859 | — | 36.1% | 1.069 |
+| XGB-combined (quantile + tail weighting) | **6,807** | **−51** | 31.8% | 0.826 |
+| XGB-mse | 6,790 | −69 | 23.3% | 0.897 |
+| XGB-mad (L1 loss) | 6,613 | −246 | 22.9% | 0.773 |
 
-Given the relatively small sample counts per horizon model, the default hyperparameters were adjusted:
+**Key insight:** WAPE 23% but −69 EUR vs naive. The culprit is *amplitude compression*: MSE pushes predictions toward the conditional mean, narrowing the gap between predicted cheap and expensive hours. The optimizer then dispatches less aggressively. SeasonalNaive accidentally preserves amplitude by repeating last week's actual prices.
 
-| Parameter | Old | New |
-|---|---|---|
-| `max_depth` | 4 | 3 |
-| `n_estimators` | 50 | 300 |
-| `learning_rate` | 0.08 | 0.05 |
-| `min_child_weight` | — | 5 |
-| `reg_lambda` | — | 5.0 |
-| `subsample` | — | 0.7 |
-| `colsample_bytree` | — | 0.7 |
+L1 loss (XGB-mad) makes compression *worse* — robustness to outliers is the opposite of what this task needs. Price spikes are the signal, not noise. The combined variant (quantile τ=0.80 + tail upweighting α=3) is the best at 6,807 EUR.
 
-Shallower trees and higher `min_child_weight` prevent overfitting to small-count leaves. More estimators with a lower learning rate improve generalisation. The `reg_lambda` L2 penalty further shrinks leaf weights toward zero.
-
-### Fix 4: increased training window
-
-The default training window was raised from 90 to 365 days, increasing each horizon model's usable sample count from ~83 to ~341 — a 4× increase in effective data.
+![Cumulative PnL across ablation variants](docs/backtest_sep_29/cumulative_pnl.png)
 
 ---
 
-## 3. Loss-function ablation
+## 2. Physical covariates: residual load [4 iterations]
 
-After the structural fixes above, the model still showed amplitude compression: its predicted price spread ($\hat{\sigma}_{\hat{p}}$) was narrower than the actual price spread ($\hat{\sigma}_{p^*}$), with a mean ratio of $\hat{\sigma}_{\hat{p}} / \hat{\sigma}_{p^*} \approx 0.90$. This occurs because `reg:squarederror` penalises large errors quadratically, pushing the model toward the conditional mean and away from tail events.
+**The idea:** electricity prices in Europe are driven by supply-demand balance. When solar and wind are high and demand is low, prices fall. Adding a feature that captures this balance should help the model predict price levels more accurately.
 
-Two interventions were tested, individually and combined:
+The **residual load** is defined as:
 
-**Option 1 — quantile loss (`xgboost_quantile`):**  
-Train with `objective="reg:quantileerror"` at $\tau = 0.80$. The asymmetric pinball loss:
+$$rd_t = \text{demand}_t - \text{solar}_t - \text{wind}_t$$
 
-$$
-L_\tau(y, \hat{y}) = \tau \cdot \max(y - \hat{y},\, 0) + (1-\tau) \cdot \max(\hat{y} - y,\, 0)
-$$
+Because the actual future residual load is not known at forecast time, the feature used is the value from the same hour one week ago: $rd_{t-168}$.
 
-penalises undershooting the upper tail 4× more than overshooting it ($\tau / (1-\tau) = 4$), incentivising the model to learn elevated predictions during high-price hours.
+**Result: this single feature lifted PnL capture from 85.14% to 90.76%** — the current best direct-price model. Further iterations (adding more lag terms, rolling averages, interaction features) showed diminishing returns: **+0.62% marginal gain** from the entire follow-on feature engineering effort.
 
-**Option 2 — tail upweighting (`xgboost_tailweight`):**  
-Each training sample is assigned a weight proportional to how far its actual price deviates from the median:
-
-$$
-w_t = 1 + \alpha \cdot \frac{|y_t - \text{median}(\mathbf{y})|}{\text{std}(\mathbf{y})}, \qquad \alpha = 3
-$$
-
-At $\alpha = 3$, a sample at $3\sigma$ above the median receives $1 + 3 \cdot 3 = 10\times$ the weight of a median sample. The MSE objective is unchanged; only the emphasis during training shifts toward tail events.
-
-**Option 3 — combined (`xgboost_combined`):**  
-Both quantile loss ($\tau = 0.80$) and tail upweighting ($\alpha = 3$) applied simultaneously.
+The ceiling is real. XGBoost on price is a black-box regressor — it learns correlations from the training window, but cannot extrapolate to novel supply/demand regimes. The ceiling is whatever the training data's price distribution allows the model to interpolate.
 
 ---
 
-## 4. Ablation results
+## 3. Smarter dispatch: MIP vs greedy [4 iterations]
 
-14-fold walk-forward backtest, 365-day train window, Sep 2025 DE/LU, 2 MWh / 1 MW battery:
+**The idea:** the *same* forecast can be turned into much better decisions if you use a proper optimizer instead of a greedy threshold strategy.
 
-| Model | MIP PnL (EUR) | vs SN | WAPE | RMSE | Spearman $\rho$ | $\hat{\sigma}/\sigma^*$ |
-|---|---|---|---|---|---|---|
-| PerfectForecast (oracle) | 7 091 | +233 | 0.0% | 0.0 | 1.000 | 1.000 |
-| SeasonalNaive | 6 859 | — | 36.1% | 39.1 | 0.878 | 1.069 |
-| **XGB-combined** | **6 807** | **−51** | 31.8% | 32.7 | 0.896 | 0.826 |
-| XGB-mse | 6 790 | −69 | 23.3% | 27.7 | 0.916 | 0.897 |
-| XGB-tailweight | 6 739 | −120 | 24.8% | 29.3 | 0.917 | 0.934 |
-| XGB-quantile | 6 689 | −170 | 27.0% | 29.2 | 0.920 | 0.858 |
+Two dispatch strategies were compared on the same XGBoost forecast:
+- **Greedy:** charge in the cheapest 33% of hours, discharge in the most expensive 33%.
+- **MIP:** solve a Mixed-Integer Linear Program (MILP) that maximises expected revenue subject to battery physics constraints (SOC balance, power limits, efficiency, mutual exclusion of charge/discharge).
 
-### Fold-by-fold MIP PnL (EUR)
+**MIP on the same forecast doubles greedy PnL (+100%, +385 EUR/fold).** The MIP finds globally optimal charge/discharge schedules that the greedy threshold strategy cannot — for example, it can delay charging to a slightly more expensive hour if that allows discharging during a bigger spike later.
 
-| Fold | Date | SN | XGB-mse | XGB-tw | XGB-q | XGB-comb |
-|---|---|---|---|---|---|---|
-| 1 | Sep 17 | 449.7 | 448.7 | 419.4 | 421.3 | 429.3 |
-| 2 | Sep 18 | 505.3 | 490.5 | 478.4 | 487.7 | 478.6 |
-| 3 | Sep 19 | 810.9 | 817.7 | 818.9 | 815.2 | 817.8 |
-| 4 | Sep 20 | 355.0 | 358.7 | 359.0 | 323.9 | 345.8 |
-| 5 | Sep 21 | 320.5 | 319.0 | 322.1 | 318.6 | 318.8 |
-| 6 | Sep 22 | 342.9 | 346.1 | 358.0 | 340.9 | 340.9 |
-| 7 | Sep 23 | 402.0 | 403.0 | 410.6 | 398.6 | 400.2 |
-| 8 | Sep 24 | 407.5 | 407.4 | 385.6 | 410.9 | 391.9 |
-| 9 | Sep 25 | 434.7 | 435.4 | 427.1 | 435.7 | 433.8 |
-| 10 | Sep 26 | 321.6 | 321.2 | 321.3 | 321.2 | 321.2 |
-| 11 | Sep 27 | 391.9 | 391.6 | 384.7 | 351.9 | 351.8 |
-| 12 | Sep 28 | 420.2 | 410.3 | 420.1 | 423.5 | 416.3 |
-| 13 | Sep 29 | 827.6 | 771.8 | 771.7 | 767.0 | **893.0** |
-| 14 | Sep 30 | 869.0 | 868.8 | 862.5 | 872.7 | 868.0 |
+**Stochastic scenarios didn't help — in the greedy strategy.** Generating multiple quantile price scenarios and feeding them to a greedy heuristic underperformed the deterministic MIP. A proper non-anticipative stochastic MIP is needed to exploit scenario diversity. This was proven formally: for linear PnL objectives, full non-anticipativity (where all scenarios share the same first-stage decisions) is *exactly equivalent* to solving on the mean price. Scenario diversity only adds value when combined with a CVaR (tail-risk) objective.
+
+![MIP vs greedy dispatch comparison](docs/experiments/uncertainty_modelling_iter4.png)
 
 ---
 
-## 5. Interpretation
+## 4. Causal merit-order pipeline [12 iterations]
 
-### Rank ordering is now correct
+**The idea:** instead of forecasting prices directly, forecast the physical inputs that *determine* prices — renewable generation and demand — then synthesise price via the empirical merit-order curve.
 
-After the lag fix, the mean Spearman rank correlation improved from −0.47 to 0.916 (XGB-mse). All XGBoost variants now correctly identify cheap and expensive hours. SeasonalNaive's Spearman is 0.878, so XGBoost has a genuine rank-ordering advantage.
+In European electricity markets, the day-ahead price is set by the marginal cost of the last plant dispatched to meet demand. The supply stack is ordered by marginal cost (renewables ≈ 0, lignite, coal, gas, oil). High renewable generation lowers residual demand; a lower residual demand means cheaper marginal plants set the price.
 
-### Better WAPE does not translate to better PnL
+$$\text{price} = f(\underbrace{\text{demand} - \text{solar} - \text{wind} - \text{other renewables} - \text{net import}}_{\text{residual demand}})$$
 
-XGB-mse achieves WAPE 23.3% and RMSE 27.7, well below SeasonalNaive (36.1%, 39.1). Yet SeasonalNaive earns 69 EUR more in total MIP PnL. This is the core tension in forecast-driven trading evaluation: pointwise accuracy is not the right objective.
+The appeal is explainability and extensibility: if you understand the mechanism, you can run sensitivity analyses, model individual supply shocks, and extend the model as market structure changes.
 
-The reason is **amplitude compression**. XGB-mse's predicted spread is $\hat{\sigma}/\sigma^* = 0.90$ — it systematically underestimates the distance between cheap and expensive hours. The battery optimizer sees compressed price differences and allocates smaller charge/discharge volumes than the oracle would. SeasonalNaive, by carrying last week's prices forward, accidentally preserves the actual amplitude ($\hat{\sigma}/\sigma^* = 1.07$).
+### What was built (12 iterations in 4 phases)
 
-### Quantile loss shifts the distribution but compresses further
+**Phase A — data analysis:** Identified which generation columns are "censored" (dispatchable plants only run when demand requires them — their generation is not a free signal) vs uncensored (renewables run whenever wind blows or sun shines). Validated that the wind capacity columns are unreliable pre-2019 and should not be used as denominators.
 
-XGB-quantile has Spearman 0.920 — the best rank correlation — but the worst MIP PnL among XGBoost variants (6 689 EUR). The high-quantile objective trains the model to predict the upper tail, which inflates the predicted level uniformly rather than selectively amplifying peaks. This increases bias (mean bias = +9.3 EUR/MWh vs −8.2 for XGB-mse) without improving the spread ratio ($\hat{\sigma}/\sigma^* = 0.858$, worse than MSE). The optimizer then solves against a uniformly elevated forecast, producing a different but not better dispatch schedule.
+**Phase B — component forecasters:** Built ridge regression and random forest forecasters for demand, solar, and wind generation. Demand forecasts achieved **2.96% WAPE** — excellent. Solar and wind are harder (weather-driven). Wind forecast WAPE ranged 58–81% using only temporal features, and a key data quality problem was found: wind capacity columns are so under-reported that 59.7% of offshore wind hours have generation exceeding reported capacity. Absolute MW is the only valid target.
 
-### Tail weighting slightly helps amplitude, slightly hurts rank
+**Phase C — price synthesis:** Fitted an empirical supply stack from historical marginal costs. Even with perfect renewable inputs, the supply stack achieves **27.49% WAPE** on price — an irreducible floor set by factors the stack cannot represent (imports, hydro decisions, reserve requirements, CO2 price variation).
 
-XGB-tailweight achieves $\hat{\sigma}/\sigma^* = 0.934$ (better than MSE) and Spearman 0.917 (comparable), but the total MIP PnL is 6 739 EUR — below XGB-mse. Upweighting spike hours helps the model predict larger values at extreme periods, but the extra noise introduced during training slightly degrades generalisation on quieter days, which dominate the 14-fold window.
+**Phase D — end-to-end:** Combined all components: wind/solar/demand forecasts → residual demand → supply stack → price → battery dispatch.
 
-### Combined variant wins on PnL, loses on WAPE
+### Results
 
-XGB-combined scores the highest MIP PnL among all XGBoost variants at 6 807 EUR (−51 vs SeasonalNaive), driven largely by fold 13 (893 EUR, vs 828 for SeasonalNaive). Its WAPE of 31.8% is higher than XGB-mse (23.3%) because the quantile objective intentionally biases predictions upward. The positive bias (+12.3 EUR/MWh) acts as an amplifier: by predicting all hours higher, relative differences between predicted peaks and troughs are preserved better than with pure MSE compression.
+| Component | WAPE |
+|---|---|
+| Demand forecast | 2.96% |
+| Solar forecast (temporal features only) | 34.2% |
+| Wind forecast (temporal features only) | 58–81% |
+| Price synthesis (perfect renewable inputs) | 27.49% |
+| **End-to-end PnL capture** | **21.39%** |
 
-### The gap to oracle is small, the gap to SeasonalNaive is smaller still
+The end-to-end result of 21.39% PnL capture falls far below the 85.76% locked baseline. Two bottlenecks compound: (1) renewable forecast error propagates into residual demand error; (2) price synthesis has a floor even with perfect inputs. The causal pipeline's value is explainability and extensibility, not raw performance — this motivated the next direction.
 
-The total gap to PerfectForecast is 284 EUR over 14 days (~20 EUR/day) for XGB-combined. The gap to SeasonalNaive is just 51 EUR. Given that SeasonalNaive requires zero training time, the practical question is whether the complexity of XGBoost is justified at this scale — the answer would depend on the battery size and whether the margin holds over longer backtests.
+![Supply stack price scatter — 27.49% WAPE even with perfect residual demand](docs/experiments/merit_order_iter08_price_scatter.png)
+
+![Quarterly marginal cost curves from the empirical supply stack](docs/experiments/merit_order_iter08_quarterly_costs.png)
+
+![End-to-end causal pipeline — 21.39% PnL capture](docs/experiments/merit_order_iter09_pnl_capture.png)
+
+![Price trace: model vs actual for median fold](docs/experiments/merit_order_iter09_price_trace.png)
+
+![Stochastic dispatch strategy comparison across folds](docs/experiments/merit_order_iter12_strategy_pnl.png)
 
 ---
 
-## 6. Open questions
+## 5. Fixing the causal pipeline: NWP + residual-demand curve [ongoing]
 
-1. **Larger training window.** The 365-day window was not tuned. Seasonal patterns differ significantly across years; a 2–3 year window may improve stability.
-2. **Covariate integration.** Wind and solar generation data are available in the dataset. A 24h-ahead model with forecast wind/solar as covariates should structurally improve peak prediction, since negative prices correlate strongly with high renewables output.
-3. **Quantile calibration.** $\tau = 0.80$ was chosen without tuning. The optimal $\tau$ likely depends on the trading fraction $\tau_{\text{trade}}$ (default 0.33): the model should be incentivised to be right about the top $\tau_{\text{trade}}$ fraction, suggesting $\tau \approx 1 - \tau_{\text{trade}} / 2 \approx 0.83$.
-4. **Alternative losses.** A pairwise ranking loss (LambdaRank) would directly optimise Spearman correlation rather than proxying it through quantile regression or sample weights. This requires a custom XGBoost objective but is theoretically the most aligned loss with the PnL objective.
-5. **Longer backtest window.** 14 days in September 2025 is a narrow evaluation window. A full-year rolling backtest is needed to assess whether the current ranking across variants is robust.
+**The idea:** address the two identified bottlenecks with targeted fixes.
+
+Two bottlenecks were identified in the causal pipeline:
+- (a) Wind/solar forecast error (wind WAPE 69–81%, solar WAPE 43%)
+- (b) Supply stack synthesis error floor (27.49% WAPE even with perfect inputs)
+
+Three fixes are being developed in the `nwp_causal_pipeline` research direction:
+
+### Fix 1: ERA5 weather data (NWP features)
+
+Open-Meteo Historical Archive provides ERA5-based reanalysis data at hourly resolution for any location, free. Six variables were fetched for the DE/LU centroid (51°N, 10°E) and North Sea offshore point (55°N, 8°E) for 2019–2025: cloud cover, direct radiation, diffuse radiation, wind speed at 100m, wind direction, surface pressure. All NaN fractions were 0%.
+
+**Important constraint:** to avoid look-ahead leakage, all NWP features are lagged by 24 hours (suffix `_da`) — the model only sees what was *forecasted* the previous day, not the actual weather at the hour being predicted.
+
+Solar forecast results:
+- Ridge (base, no NWP): **53.88%** WAPE
+- Ridge + NWP (cloud cover, radiation): **41.84%** WAPE (−12.0 pp)
+- Random Forest + NWP: **37.47%** WAPE (−16.4 pp)
+
+The cloud cover × hour-of-day interaction is nonlinear (RF captures it via splits; Ridge needs explicit interaction terms). Both NWP models beat the 5 pp improvement threshold on every fold.
+
+![Wind offshore capacity vs generation — 59.7% of hours have gen > reported cap](docs/experiments/nwp_wind_cap_offshore.png)
+
+![Wind onshore capacity audit — 32.2% clip fraction, median ratio 0.65](docs/experiments/nwp_wind_cap_onshore.png)
+
+### Fix 2: residual-demand curve replaces supply stack
+
+Instead of a physics-based supply stack (which requires accurate marginal cost data per plant), an empirical curve is fitted directly from historical data: bin residual demand into 20 equal-frequency buckets, fit median and p80 price per bucket, condition on calendar quarter (Q1–Q4) to capture seasonal merit-order shifts (gas prices, CO2 prices).
+
+The **QuarterConditionedResidualPriceCurve** achieves **26.0% WAPE** — matching the supply stack's 27.49% at a fraction of the complexity, with no marginal-cost data required.
+
+![Residual demand vs price scatter with fitted median and p80 curves](docs/experiments/residual_price_curve_scatter.png)
+
+![PnL comparison: residual-demand curve vs supply stack](docs/experiments/residual_price_curve_pnl.png)
+
+### Fix 3: CVaR dispatch (designed, not yet fully evaluated)
+
+The stochastic MIP theorem proved: with a linear PnL objective, sharing decisions across scenarios is equivalent to optimising on mean price. CVaR (`max E[PnL] - λ·CVaR_α(PnL)`, λ ∈ [0.1, 0.2], α = 0.9) breaks this equivalence by penalising bad outcomes in the worst-α fraction of scenarios. This is where stochastic scenarios should add genuine value.
+
+### What's next
+
+- **Wind NWP forecasting** (iter 3): apply Random Forest + cubic wind speed features to onshore and offshore targets; report causal pipeline PnL with NWP inputs
+- **XGBoost + NWP injection** (iter 6): add cloud cover, radiation, and wind speed as day-ahead covariates directly into the XGBoost direct-price model — the most promising near-term path to beating 90.76%
+- **Import conditioning** (iter 4): condition the residual-demand curve on net import level (r = −0.219 correlation found between imports and merit-order residuals)
+- **CVaR dispatch evaluation** (iter 5): ablate λ ∈ {0.1, 0.2} vs deterministic MIP
+
+Technical direction file: `autoresearch/directions/nwp_causal_pipeline.md`

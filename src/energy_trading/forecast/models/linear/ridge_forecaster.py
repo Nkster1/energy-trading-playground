@@ -105,7 +105,8 @@ class RidgeForecaster(IForecaster):
         self._models: list[RidgeCV] = []
         self._scalers: list[StandardScaler] = []
         self._feature_names: list[str] = []
-        self._last_window: pl.DataFrame | None = None  # last 168 rows for predict()
+        self._last_window: pl.DataFrame | None = None  # last rows (post feature-build) for predict()
+        self._last_window_raw: pl.DataFrame | None = None  # last rows (pre feature-build) for predict()
         self._is_fitted: bool = False
 
     @property
@@ -182,9 +183,12 @@ class RidgeForecaster(IForecaster):
             self._models.append(model)
             self._scalers.append(scaler)
 
-        # Store the last max(168, max_horizon) rows for use in predict()
+        # Store the last max(168, max_horizon) rows for use in predict().
+        # _last_window_raw keeps the input columns (including any NWP source columns)
+        # before feature building, so predict() can rebuild features correctly.
         tail_size = max(168, self.max_horizon)
         self._last_window = df.tail(tail_size)
+        self._last_window_raw = train_df.sort("ds").tail(tail_size)
         self._is_fitted = True
 
     # ------------------------------------------------------------------
@@ -223,11 +227,13 @@ class RidgeForecaster(IForecaster):
         ).cast(ds_dtype)
 
         # Build features at the forecast ORIGIN (last row of training window).
-        # The feature_builder is called on the full training window so that rolling/lag
-        # operations can use historical data. We then extract the LAST row's feature values.
+        # The feature_builder is called on the raw training window (pre-feature-build) so
+        # that any additional source columns (e.g. NWP variables) are available.
+        # We then extract the LAST row's feature values.
         # These same feature values are used for all horizon models — DMS shares the
         # origin feature vector across horizons but uses different learned weights.
-        origin_df = self._build_features(self._last_window.select(["ds", self.quantity_name]))
+        raw_window = self._last_window_raw if self._last_window_raw is not None else self._last_window.select(["ds", self.quantity_name])
+        origin_df = self._build_features(raw_window)
         origin_features = origin_df.tail(1).select(self._feature_names).to_numpy().astype(np.float64)
 
         # Replace NaN features (e.g. lag not yet available) with 0

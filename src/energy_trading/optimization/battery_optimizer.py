@@ -17,6 +17,7 @@ class OptimizationResult:
     discharge: np.ndarray  # (n_scenarios, n_batteries, n_hours)
     objective_value: float
     solve_time: float
+    final_soc: np.ndarray | None = None  # (n_scenarios, n_batteries): SOC after the last hour
 
 
 class BatteryOptimizer:
@@ -35,6 +36,11 @@ class BatteryOptimizer:
     When ``two_stage=False`` (default, backward-compatible), each scenario
     has fully independent decision variables — the objective is still
     averaged but there is no non-anticipativity constraint.
+
+    The SOC balance covers every hour, including the last: ``soc`` holds the
+    state at the start of each hour and ``final_soc`` the state after the
+    last hour. With ``energy_neutral=True`` (default) the final SOC must be at
+    least the initial SOC, so energy held at the start cannot be sold as profit.
     """
 
     def __init__(
@@ -43,10 +49,12 @@ class BatteryOptimizer:
         optimization_input: OptimizationInput,
         *,
         two_stage: bool = False,
+        energy_neutral: bool = True,
     ):
         self.batteries = batteries
         self.optimization_input = optimization_input
         self.two_stage = two_stage
+        self.energy_neutral = energy_neutral
 
         self.n_scenarios = optimization_input.n_scenarios
         self.n_batteries = len(batteries)
@@ -73,8 +81,13 @@ class BatteryOptimizer:
         self.charge_vars = []
         self.discharge_vars = []
         self.indicator_vars = []
+        self.soc_end_vars = []
 
         for s in range(self.n_scenarios):
+            self.soc_end_vars.append([
+                model.add_variable(lb=self.min_soc[b], ub=self.max_soc[b], domain=VariableDomain.Continuous, name=f"soc_end_{s}_{b}")
+                for b in range(self.n_batteries)
+            ])
             soc_s, charge_s, discharge_s, indicator_s = [], [], [], []
             for b in range(self.n_batteries):
                 soc_b, charge_b, discharge_b, indicator_b = [], [], [], []
@@ -92,11 +105,16 @@ class BatteryOptimizer:
         for s in range(self.n_scenarios):
             for b in range(self.n_batteries):
                 model.add_linear_constraint(self.soc_vars[s][b][0], poi.Eq, self.initial_soc[b], name=f"init_soc_{s}_{b}")
-                for h in range(self.n_hours - 1):
-                    expr = (self.soc_vars[s][b][h + 1] - self.soc_vars[s][b][h]
+                for h in range(self.n_hours):
+                    soc_next = self.soc_vars[s][b][h + 1] if h < self.n_hours - 1 else self.soc_end_vars[s][b]
+                    expr = (soc_next - self.soc_vars[s][b][h]
                             - self.eff_charge[b] * self.charge_vars[s][b][h]
                             + (1.0 / self.eff_discharge[b]) * self.discharge_vars[s][b][h])
                     model.add_linear_constraint(expr, poi.Eq, 0.0, name=f"flow_{s}_{b}_{h}")
+                if self.energy_neutral:
+                    model.add_linear_constraint(
+                        self.soc_end_vars[s][b], poi.Geq, self.initial_soc[b], name=f"terminal_soc_{s}_{b}"
+                    )
                 for h in range(self.n_hours):
                     c = self.charge_vars[s][b][h]
                     d = self.discharge_vars[s][b][h]
@@ -156,9 +174,11 @@ class BatteryOptimizer:
         soc = np.zeros((self.n_scenarios, self.n_batteries, self.n_hours))
         charge = np.zeros((self.n_scenarios, self.n_batteries, self.n_hours))
         discharge = np.zeros((self.n_scenarios, self.n_batteries, self.n_hours))
+        final_soc = np.zeros((self.n_scenarios, self.n_batteries))
 
         for s in range(self.n_scenarios):
             for b in range(self.n_batteries):
+                final_soc[s, b] = model.get_value(self.soc_end_vars[s][b])
                 for h in range(self.n_hours):
                     soc[s, b, h] = model.get_value(self.soc_vars[s][b][h])
                     charge[s, b, h] = model.get_value(self.charge_vars[s][b][h])
@@ -170,4 +190,5 @@ class BatteryOptimizer:
             discharge=discharge,
             objective_value=model.get_obj_value(),
             solve_time=time.time() - t0,
+            final_soc=final_soc,
         )

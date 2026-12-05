@@ -41,6 +41,49 @@ class StochasticOptimizationResult:
     objective_value: float   # (1/S) * sum_s expected PnL
     scenario_pnl: np.ndarray  # (n_scenarios,) — realized PnL under each scenario
     solve_time: float
+    final_soc: float | None = None  # SOC after the last hour
+
+
+def add_shared_schedule_constraints(
+    model: highs.Model,
+    spec: BatterySpec,
+    charge_vars: list,
+    discharge_vars: list,
+    indicator_vars: list,
+    soc_vars: list,
+    init_soc: float,
+    energy_neutral: bool,
+):
+    """Add initial SOC, mutual exclusion and SOC balance for every hour, including the last.
+
+    ``soc_vars[h]`` is the state at the start of hour h. The returned variable is the
+    state after the last hour. With ``energy_neutral`` it must be at least ``init_soc``.
+    """
+    n_hours = len(charge_vars)
+    soc_end = model.add_variable(
+        lb=spec.min_soc_mwh, ub=spec.max_soc_mwh, domain=VariableDomain.Continuous, name="soc_end"
+    )
+    model.add_linear_constraint(soc_vars[0], poi.Eq, init_soc, name="init_soc")
+
+    # Big-M for mutual exclusion
+    M = max(spec.max_charge_power_mw, spec.max_discharge_power_mw) * 2.0
+
+    for h in range(n_hours):
+        c = charge_vars[h]
+        d = discharge_vars[h]
+        u = indicator_vars[h]
+
+        # Mutual exclusion: u=1 → charge only, u=0 → discharge only
+        model.add_linear_constraint(c - M * u, poi.Leq, 0.0, name=f"cexcl_{h}")
+        model.add_linear_constraint(d + M * u - M, poi.Leq, 0.0, name=f"dexcl_{h}")
+
+        soc_next = soc_vars[h + 1] if h < n_hours - 1 else soc_end
+        expr = soc_next - soc_vars[h] - spec.eff_charge * c + (1.0 / spec.eff_discharge) * d
+        model.add_linear_constraint(expr, poi.Eq, 0.0, name=f"flow_{h}")
+
+    if energy_neutral:
+        model.add_linear_constraint(soc_end, poi.Geq, init_soc, name="terminal_soc")
+    return soc_end
 
 
 class NonAnticipatativeStochasticOptimizer:
@@ -61,9 +104,10 @@ class NonAnticipatativeStochasticOptimizer:
         scenario count is inferred from price_scenarios in optimize()).
     """
 
-    def __init__(self, battery_spec: BatterySpec, n_scenarios: int | None = None):
+    def __init__(self, battery_spec: BatterySpec, n_scenarios: int | None = None, energy_neutral: bool = True):
         self.battery_spec = battery_spec
         self.n_scenarios = n_scenarios
+        self.energy_neutral = energy_neutral
 
     def optimize(
         self,
@@ -119,30 +163,9 @@ class NonAnticipatativeStochasticOptimizer:
             )
 
         # --- Constraints ---
-        # Initial SOC
-        model.add_linear_constraint(soc_vars[0], poi.Eq, init_soc, name="init_soc")
-
-        # Big-M for mutual exclusion
-        M = max(spec.max_charge_power_mw, spec.max_discharge_power_mw) * 2.0
-
-        for h in range(n_hours):
-            c = charge_vars[h]
-            d = discharge_vars[h]
-            u = indicator_vars[h]
-
-            # Mutual exclusion: u=1 → charge only, u=0 → discharge only
-            model.add_linear_constraint(c - M * u, poi.Leq, 0.0, name=f"cexcl_{h}")
-            model.add_linear_constraint(d + M * u - M, poi.Leq, 0.0, name=f"dexcl_{h}")
-
-            # SOC flow balance (for hours 0..H-2)
-            if h < n_hours - 1:
-                expr = (
-                    soc_vars[h + 1]
-                    - soc_vars[h]
-                    - spec.eff_charge * c
-                    + (1.0 / spec.eff_discharge) * d
-                )
-                model.add_linear_constraint(expr, poi.Eq, 0.0, name=f"flow_{h}")
+        soc_end = add_shared_schedule_constraints(
+            model, spec, charge_vars, discharge_vars, indicator_vars, soc_vars, init_soc, self.energy_neutral
+        )
 
         # --- Objective: scenario-averaged PnL = mean-price PnL ---
         # (1/S) * sum_s sum_h p[s,h] * (d[h] - c[h]) = sum_h mean_p[h] * (d[h] - c[h])
@@ -176,4 +199,5 @@ class NonAnticipatativeStochasticOptimizer:
             objective_value=model.get_obj_value(),
             scenario_pnl=scenario_pnl,
             solve_time=time.time() - t0,
+            final_soc=model.get_value(soc_end),
         )

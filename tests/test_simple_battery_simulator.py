@@ -25,25 +25,35 @@ def test_profitable_strategy():
 
     pnl = simulated_trading_pnl(y_true, y_pred)
 
-    # Should charge at hour 0 (price=10), discharge at hour 3 (price=60)
-    # PnL = 60 - 10 = 50 EUR per MWh
+    # Charge 1 MWh at hour 0 (price 10), which stores sqrt(0.9) MWh; discharging it at
+    # hour 3 delivers 0.9 MWh at price 60. PnL = 0.9 * 60 - 10 = 44
     assert pnl > 0, "Good forecast should generate profit"
-    assert pnl == pytest.approx(38.6, abs=1e-6), f"Expected ~38.6 EUR profit, got {pnl}"
+    assert pnl == pytest.approx(44.0, abs=1e-6), f"Expected 44 EUR profit, got {pnl}"
 
 
 def test_unprofitable_strategy():
     """Test that bad forecasts generate loss."""
-    # Actual prices: low, high, medium, very_high
-    y_true = [10.0, 50.0, 30.0, 60.0]
-    # Forecast is INVERTED (anti-correlated)
-    y_pred = [60.0, 20.0, 40.0, 5.0]
+    y_true = [10.0, 60.0, 10.0, 60.0]
+    # Forecast is inverted: it calls hours 1 and 3 cheap and hours 0 and 2 expensive
+    y_pred = [60.0, 10.0, 60.0, 10.0]
 
     pnl = simulated_trading_pnl(y_true, y_pred)
 
-    # Should charge at hour 3 (price=60), discharge at hour 0 (price=10)
-    # PnL = 10 - 60 = -50 EUR per MWh
+    # Hour 3 is after the last discharge hour, so only hour 1 charges: 1 MWh at 60.
+    # Hour 2 discharges it, delivering 0.9 MWh at 10. PnL = 0.9 * 10 - 60 = -51
     assert pnl < 0, "Bad forecast should generate loss"
-    assert pnl == pytest.approx(-51.9, abs=1e-6), f"Expected ~-51.9 EUR loss, got {pnl}"
+    assert pnl == pytest.approx(-51.0, abs=1e-6), f"Expected -51 EUR loss, got {pnl}"
+
+
+def test_discharge_before_charge_is_not_possible():
+    """Selling energy that has not been stored yet must not earn anything."""
+    y_true = [200.0, 200.0, 200.0, 10.0, 10.0, 10.0]
+
+    pnl = simulated_trading_pnl(y_true, y_true)
+
+    # Expensive hours come first and the battery starts empty, so nothing can be sold,
+    # and charging after the last discharge hour is skipped.
+    assert pnl == pytest.approx(0.0, abs=1e-9)
 
 
 def test_perfect_forecast():
@@ -54,14 +64,10 @@ def test_perfect_forecast():
 
     pnl = simulated_trading_pnl(y_true, y_pred)
 
-    # Charge at hours 0,1 (avg price ~15)
-    # Discharge at hours 2,3 (avg price ~85)
-    # With 1 MWh capacity, 1 MW power:
-    # - Charge 1 MWh at hour 0: cost = 10
-    # - Discharge 1 MWh at hour 2: revenue = 80
-    # PnL = 80 - 10 = 70 EUR
+    # The 33% thresholds select hour 0 to charge and hour 3 to discharge.
+    # Charge 1 MWh at 10, deliver 0.9 MWh at 90. PnL = 0.9 * 90 - 10 = 71
     assert pnl > 0, "Perfect forecast should be profitable"
-    assert pnl == pytest.approx(62.9, abs=1e-4)
+    assert pnl == pytest.approx(71.0, abs=1e-6)
 
 
 def test_constant_prices():
@@ -103,9 +109,10 @@ def test_battery_capacity_constraint():
     # With 1 MWh capacity, can only store 1 MWh total
     pnl = simulated_trading_pnl(y_true, y_pred, battery_capacity_mwh=1.0)
 
-    # With rte=0.90: draw 1/0.9 MWh at price 10, sell 1*0.9 MWh at price 100
-    # cost = 1/0.9 * 10 = 11.11, revenue = 0.9 * 100 = 90 → PnL ≈ 78.89
-    expected_pnl = pytest.approx(78.88888888888889, abs=1e-6)
+    # Each leg has efficiency sqrt(0.9). Filling 1 MWh of storage draws 1/sqrt(0.9) MWh
+    # at price 10; emptying it delivers sqrt(0.9) MWh at price 100.
+    # PnL = 100 * sqrt(0.9) - 10 / sqrt(0.9) ≈ 84.33
+    expected_pnl = pytest.approx(100 * np.sqrt(0.9) - 10 / np.sqrt(0.9), abs=1e-6)
     assert pnl == expected_pnl
 
 
@@ -123,9 +130,9 @@ def test_battery_power_constraint():
         battery_power_mw=0.5,
     )
 
-    # With rte=0.90: charge 0.5 MWh drawn at h0, 0.5 at h1; discharge 0.5*rte at h2, 0.5*rte at h3
-    # cost = 0.5*10 + 0.5*10 = 10; revenue = 0.5*0.90*100 + 0.5*0.90*100 = 90 → PnL = 71
-    expected_pnl = 71.0
+    # Draw 0.5 MWh at h0 and h1 (cost 10), storing sqrt(0.9) MWh. Discharge 0.5 MWh at h2
+    # and the remaining 0.4 MWh at h3: 0.9 MWh delivered at 100. PnL = 90 - 10 = 80
+    expected_pnl = 80.0
     assert pnl == pytest.approx(expected_pnl, abs=1e-6)
 
 
@@ -194,7 +201,8 @@ def test_realistic_day_ahead_scenario():
     ]  # Night (20-23)
 
     # Good forecast (slightly noisy but correlated)
-    y_pred = [p + np.random.uniform(-3, 3) for p in y_true]
+    rng = np.random.default_rng(0)
+    y_pred = [p + rng.uniform(-3, 3) for p in y_true]
 
     pnl = simulated_trading_pnl(y_true, y_pred)
 
@@ -202,7 +210,6 @@ def test_realistic_day_ahead_scenario():
     # peaks (~70-80)
     assert pnl > 0, "Realistic scenario with good forecast should profit"
 
-    # With 1 MWh capacity:
-    # Expected profit roughly: (peak_price - night_price) * capacity
-    # ~(75 - 22) * 1 = ~53 EUR minimum
+    # Default 2 MWh battery: fill overnight at ~20-30, sell into the midday peak at ~70-75.
+    # The perfect-forecast PnL on this profile is about 80 EUR.
     assert pnl > 30, f"Expected significant profit (>30 EUR), got {pnl}"

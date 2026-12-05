@@ -5,6 +5,45 @@ import numpy as np
 from energy_trading.types import BatterySpec
 
 
+def _simulate_chronological(
+    actual_prices: np.ndarray,
+    charge_idx: np.ndarray,
+    discharge_idx: np.ndarray,
+    max_charge_mw: float,
+    max_discharge_mw: float,
+    eff_charge: float,
+    eff_discharge: float,
+    soc_min: float,
+    soc_max: float,
+) -> float:
+    """Execute selected charge/discharge hours in time order and return PnL at actual prices.
+
+    Energy can only be sold after it has been stored. Efficiency is applied once per leg:
+    grid energy x eff_charge enters storage, stored energy x eff_discharge reaches the grid.
+    An hour selected for both charging and discharging is skipped, and so is any charge hour
+    after the last discharge hour, since that energy could not be sold within the window.
+    """
+    charge_set = set(charge_idx.tolist()) - set(discharge_idx.tolist())
+    discharge_set = set(discharge_idx.tolist()) - set(charge_idx.tolist())
+    last_discharge = max(discharge_set, default=-1)
+    charge_set = {h for h in charge_set if h < last_discharge}
+
+    soc = soc_min
+    pnl = 0.0
+    for h in range(len(actual_prices)):
+        if h in charge_set:
+            drawn = min(max_charge_mw, (soc_max - soc) / eff_charge)
+            if drawn > 0:
+                soc += drawn * eff_charge
+                pnl -= drawn * actual_prices[h]
+        elif h in discharge_set:
+            taken = min(max_discharge_mw / eff_discharge, soc - soc_min)
+            if taken > 0:
+                soc -= taken
+                pnl += taken * eff_discharge * actual_prices[h]
+    return pnl
+
+
 def greedy_pnl(
     actual_prices: np.ndarray,
     forecast_prices: np.ndarray,
@@ -14,6 +53,8 @@ def greedy_pnl(
     """Greedy battery PnL: charge in cheapest fraction of hours, discharge in most expensive.
 
     Uses forecast_prices to decide which hours to trade; actual_prices for realized PnL.
+    The selected hours are executed in time order, so a discharge hour before any charge
+    hour does nothing.
 
     Args:
         actual_prices: Realized prices (EUR/MWh), shape (H,).
@@ -29,7 +70,6 @@ def greedy_pnl(
 
     n = len(actual_prices)
     n_select = max(1, int(np.ceil(n * trading_fraction)))
-    rte = battery.eff_charge * battery.eff_discharge
 
     charge_threshold = np.percentile(forecast_prices, trading_fraction * 100)
     discharge_threshold = np.percentile(forecast_prices, 100 - trading_fraction * 100)
@@ -40,25 +80,17 @@ def greedy_pnl(
     charge_idx = charge_idx[np.argsort(forecast_prices[charge_idx])][:n_select]
     discharge_idx = discharge_idx[np.argsort(forecast_prices[discharge_idx])[::-1]][:n_select]
 
-    soc = 0.0
-    total_cost = 0.0
-    max_e = battery.max_charge_power_mw  # MWh per hour
-
-    for idx in charge_idx:
-        headroom = (battery.capacity_mwh - soc) / rte
-        drawn = min(max_e, headroom)
-        if drawn > 0:
-            soc += drawn * rte
-            total_cost += drawn * actual_prices[idx]
-
-    for idx in discharge_idx:
-        available = min(battery.max_discharge_power_mw, soc)
-        if available > 0:
-            sold = available * rte
-            soc -= available
-            total_cost -= sold * actual_prices[idx]
-
-    return -total_cost
+    return _simulate_chronological(
+        actual_prices,
+        charge_idx,
+        discharge_idx,
+        battery.max_charge_power_mw,
+        battery.max_discharge_power_mw,
+        battery.eff_charge,
+        battery.eff_discharge,
+        battery.min_soc_mwh,
+        battery.max_soc_mwh,
+    )
 
 
 def quantile_filtered_greedy_pnl(
@@ -101,7 +133,6 @@ def quantile_filtered_greedy_pnl(
         return 0.0
 
     n_select = max(1, int(np.ceil(n * trading_fraction)))
-    rte = battery.eff_charge * battery.eff_discharge
 
     # Charge: select hours where q20 is in the bottom trading_fraction
     charge_threshold = np.percentile(q20_forecast, trading_fraction * 100)
@@ -113,25 +144,17 @@ def quantile_filtered_greedy_pnl(
     discharge_idx_all = np.where(q80_forecast >= discharge_threshold)[0]
     discharge_idx = discharge_idx_all[np.argsort(q80_forecast[discharge_idx_all])[::-1]][:n_select]
 
-    soc = 0.0
-    total_cost = 0.0
-    max_e = battery.max_charge_power_mw
-
-    for idx in charge_idx:
-        headroom = (battery.capacity_mwh - soc) / rte
-        drawn = min(max_e, headroom)
-        if drawn > 0:
-            soc += drawn * rte
-            total_cost += drawn * actual_prices[idx]
-
-    for idx in discharge_idx:
-        available = min(battery.max_discharge_power_mw, soc)
-        if available > 0:
-            sold = available * rte
-            soc -= available
-            total_cost -= sold * actual_prices[idx]
-
-    return -total_cost
+    return _simulate_chronological(
+        actual_prices,
+        charge_idx,
+        discharge_idx,
+        battery.max_charge_power_mw,
+        battery.max_discharge_power_mw,
+        battery.eff_charge,
+        battery.eff_discharge,
+        battery.min_soc_mwh,
+        battery.max_soc_mwh,
+    )
 
 
 def mip_pnl(

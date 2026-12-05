@@ -3,7 +3,7 @@
 import numpy as np
 import polars as pl
 
-from energy_trading.evaluation.pnl import greedy_pnl, mip_pnl
+from energy_trading.evaluation.pnl import _simulate_chronological, greedy_pnl, mip_pnl
 from energy_trading.types import BatterySpec
 
 
@@ -15,7 +15,11 @@ def simulated_trading_pnl(
     percentiles: float = 0.33,
     round_trip_efficiency: float = 0.90,
 ) -> float:
-    """Legacy greedy PnL. Preserved for backwards compatibility with existing tests."""
+    """Legacy greedy PnL with a round-trip efficiency instead of a BatterySpec.
+
+    Same chronological simulation as ``greedy_pnl``; the round-trip efficiency is split
+    evenly across the charge and discharge legs.
+    """
     if isinstance(y_true, (pl.Series, list)):
         y_true = np.array(y_true, dtype=float)
     if isinstance(y_pred, (pl.Series, list)):
@@ -47,24 +51,10 @@ def simulated_trading_pnl(
     ci = ci_all[np.argsort(y_pred[ci_all])][:n_sel]
     di = di_all[np.argsort(y_pred[di_all])[::-1]][:n_sel]
 
-    soc = 0.0
-    total_cost = 0.0
-    meph = battery_power_mw
-
-    for idx in ci:
-        drawn = min(meph, (battery_capacity_mwh - soc) / rte)
-        if drawn > 0:
-            soc += drawn * rte
-            total_cost += drawn * y_true[idx]
-
-    for idx in di:
-        avail = min(meph, soc)
-        if avail > 0:
-            sold = avail * rte
-            soc -= avail
-            total_cost -= sold * y_true[idx]
-
-    return -total_cost
+    leg_eff = float(np.sqrt(rte))
+    return _simulate_chronological(
+        y_true, ci, di, battery_power_mw, battery_power_mw, leg_eff, leg_eff, 0.0, battery_capacity_mwh
+    )
 
 
 class SimpleBatterySimulator:

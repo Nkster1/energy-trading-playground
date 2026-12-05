@@ -182,3 +182,53 @@ def paired_bootstrap_diff(
     means = diff[idx].mean(axis=1)
     lo, hi = np.percentile(means, [2.5, 97.5])
     return float(diff.mean()), float(lo), float(hi)
+
+
+def max_drawdown(daily: np.ndarray) -> float:
+    """Largest fall of the cumulative sum of ``daily`` from its running peak (0 if it never falls)."""
+    cum = np.concatenate([[0.0], np.cumsum(np.asarray(daily, dtype=float))])
+    return float((np.maximum.accumulate(cum) - cum).max())
+
+
+def daily_pnl_distribution(
+    pnl: np.ndarray, oracle: np.ndarray, baseline: np.ndarray | None = None, tail: float = 0.05
+) -> dict[str, float]:
+    """Distribution and path statistics of daily PnL, in EUR per day unless noted.
+
+    Days must be in chronological order for the drawdown figures. ``tail_mean`` is the mean of the
+    worst ``tail`` share of days (expected shortfall of daily PnL). With a ``baseline`` the result
+    also describes the daily difference ``pnl - baseline``: its median, the share of days the model
+    earns strictly more, and the drawdown of the cumulative difference (how far the model fell
+    behind the baseline from its best point).
+    """
+    pnl = np.asarray(pnl, dtype=float)
+    oracle = np.asarray(oracle, dtype=float)
+    p5, p25, p50, p75, p95 = np.percentile(pnl, [5, 25, 50, 75, 95])
+    n_tail = max(1, int(np.ceil(tail * len(pnl))))
+    shortfall = oracle - pnl
+    out = {
+        "mean": float(pnl.mean()),
+        "p5": float(p5),
+        "p25": float(p25),
+        "p50": float(p50),
+        "p75": float(p75),
+        "p95": float(p95),
+        "worst_day": float(pnl.min()),
+        "best_day": float(pnl.max()),
+        "loss_days": float((pnl < 0).sum()),
+        "tail_mean": float(np.sort(pnl)[:n_tail].mean()),
+        "max_drawdown": max_drawdown(pnl),
+        "shortfall_p50": float(np.median(shortfall)),
+        "shortfall_p95": float(np.percentile(shortfall, 95)),
+    }
+    if baseline is not None:
+        diff = pnl - np.asarray(baseline, dtype=float)
+        out.update(
+            {
+                "diff_p50": float(np.median(diff)),
+                "win_rate": float((diff > 1e-6).mean()),
+                "loss_rate": float((diff < -1e-6).mean()),
+                "max_drawdown_vs_baseline": max_drawdown(diff),
+            }
+        )
+    return out

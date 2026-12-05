@@ -13,8 +13,12 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
+import numpy as np
 import polars as pl
+from matplotlib.lines import Line2D
 from matplotlib.transforms import blended_transform_factory
+
+from energy_trading.evaluation.day_ahead_backtest import paired_bootstrap_diff
 
 OUT_DIR = Path("docs/figures/benchmark")
 
@@ -146,6 +150,102 @@ def paired_differences(summary: pl.DataFrame) -> None:
     plt.close(fig)
 
 
+def daily_distribution(summary: pl.DataFrame) -> None:
+    s = summary.sort("mean")
+    color = SERIES["naive_similar_day"]
+    fig, ax = plt.subplots(figsize=(9, 4.6), facecolor=SURFACE)
+    _style(ax)
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", color=GRID, linewidth=0.8)
+    for i, r in enumerate(s.iter_rows(named=True)):
+        ax.hlines(i, r["p5"], r["p95"], color=color, linewidth=1.2)
+        ax.hlines(i, r["p25"], r["p75"], color=color, linewidth=7, alpha=0.35)
+        ax.vlines(r["p50"], i - 0.22, i + 0.22, color=color, linewidth=2)
+        ax.plot(r["mean"], i, "o", color=TEXT, markersize=5, markeredgecolor=SURFACE, markeredgewidth=1)
+        ax.text(r["p95"] + 8, i, f"mean {r['mean']:.0f}, p50 {r['p50']:.0f}, p5 {r['p5']:.0f}", va="center",
+                fontsize=8, color=TEXT_2)
+    ax.axvline(0, color=TEXT_2, linewidth=1, linestyle=(0, (4, 3)))
+    ax.set_yticks(range(s.height), [LABELS[k] for k in s["model_key"]], color=TEXT, fontsize=9)
+    ax.set_xlim(-40, 700)
+    ax.set_xlabel("Realised PnL per day (EUR)", color=TEXT_2, fontsize=9)
+    handles = [
+        Line2D([], [], color=color, linewidth=1.2, label="5th to 95th percentile"),
+        Line2D([], [], color=color, linewidth=7, alpha=0.35, label="25th to 75th percentile"),
+        Line2D([], [], color=color, linewidth=0, marker="|", markersize=10, markeredgewidth=2, label="median"),
+        Line2D([], [], color=TEXT, linewidth=0, marker="o", markersize=5, label="mean"),
+    ]
+    leg = ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.45, -0.16), frameon=False, fontsize=8,
+                    ncol=4)
+    for text in leg.get_texts():
+        text.set_color(TEXT)
+    _title(ax, "Daily PnL distribution", "XGBoost has the best bad days (highest 5th percentile) and the worst good days (lowest 95th).")
+    fig.subplots_adjust(left=0.24, right=0.97, top=0.84, bottom=0.22)
+    fig.savefig(OUT_DIR / "daily_pnl_distribution.png", dpi=160)
+    plt.close(fig)
+
+
+def difference_by_day_value(folds: pl.DataFrame) -> None:
+    wide = folds.pivot(on="model_key", index=["delivery_day", "oracle_pnl_eur"], values="pnl_eur")
+    edges = np.quantile(wide["oracle_pnl_eur"].to_numpy(), [0.2, 0.4, 0.6, 0.8])
+    bucket = np.searchsorted(edges, wide["oracle_pnl_eur"].to_numpy(), side="right")
+    diff = (wide["xgboost"] - wide["naive_similar_day"]).to_numpy()
+    zeros = np.zeros_like(diff)
+    stats = [paired_bootstrap_diff(diff[bucket == b], zeros[bucket == b]) for b in range(5)]
+    oracle_mean = [wide["oracle_pnl_eur"].to_numpy()[bucket == b].mean() for b in range(5)]
+    fig, ax = plt.subplots(figsize=(9, 4.2), facecolor=SURFACE)
+    _style(ax)
+    x = np.arange(5)
+    means = np.array([m for m, _, _ in stats])
+    ax.bar(x, means, width=0.55, color=SERIES["xgboost"], zorder=2)
+    ax.vlines(x, [lo for _, lo, _ in stats], [hi for _, _, hi in stats], color=TEXT, linewidth=1.2, zorder=3)
+    ax.axhline(0, color=TEXT_2, linewidth=1)
+    for i, m in enumerate(means):
+        ax.text(i + 0.3, m, f"{m:+.1f}", va="center", fontsize=8.5, color=TEXT)
+    names = ["Quietest fifth", "Second", "Middle", "Fourth", "Most valuable fifth"]
+    ax.set_xticks(x, [f"{n}\noracle {o:.0f} EUR/day" for n, o in zip(names, oracle_mean, strict=True)],
+                  color=TEXT, fontsize=8.5)
+    ax.set_ylabel("XGBoost minus similar-day naive (EUR/day)", color=TEXT_2, fontsize=9)
+    _title(ax, "XGBoost loses on the most valuable days",
+           "Days grouped by oracle PnL. Bars are mean paired differences with 95% bootstrap intervals.")
+    fig.subplots_adjust(left=0.1, right=0.97, top=0.84, bottom=0.17)
+    fig.savefig(OUT_DIR / "difference_by_day_value.png", dpi=160)
+    plt.close(fig)
+
+
+def relative_cumulative_pnl(folds: pl.DataFrame) -> None:
+    wide = folds.pivot(on="model_key", index="delivery_day", values="pnl_eur").sort("delivery_day")
+    fig, ax = plt.subplots(figsize=(9, 4.6), facecolor=SURFACE)
+    _style(ax)
+    ax.axhline(0, color=TEXT_2, linewidth=1)
+    keys = [k for k in wide.columns if k not in ("delivery_day", "naive_similar_day")]
+    ends = []
+    for key in sorted(keys, key=lambda k: k in SERIES):
+        rel = (wide[key] - wide["naive_similar_day"]).cum_sum().to_numpy() / 1000
+        color = SERIES.get(key, MUTED)
+        ax.plot(wide["delivery_day"], rel, color=color, linewidth=2.0 if key in SERIES else 1.2,
+                label=LABELS[key] if key in SERIES else None)
+        ends.append((float(rel[-1]), key))
+    ends.sort(reverse=True)
+    placed: list[float] = []
+    edge = blended_transform_factory(ax.transAxes, ax.transData)
+    for value, key in ends:
+        y = min(value, placed[-1] - 0.32) if placed else value
+        placed.append(y)
+        ax.text(1.01, y, LABELS[key], transform=edge, va="center", fontsize=8.5,
+                color=TEXT if key in SERIES else TEXT_2)
+    ax.set_ylabel("Cumulative PnL minus similar-day naive (kEUR)", color=TEXT_2, fontsize=9)
+    ax.set_xlim(wide["delivery_day"].min(), wide["delivery_day"].max())
+    _month_axis(ax)
+    leg = ax.legend(loc="lower left", frameon=False, fontsize=9)
+    for text in leg.get_texts():
+        text.set_color(TEXT)
+    _title(ax, "Running PnL against the naive baseline",
+           "Above zero means ahead of the similar-day naive forecast. Falls from a peak are drawdowns.")
+    fig.subplots_adjust(left=0.08, right=0.78, top=0.85, bottom=0.1)
+    fig.savefig(OUT_DIR / "relative_cumulative_pnl.png", dpi=160)
+    plt.close(fig)
+
+
 def main() -> None:
     run_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("data/benchmark/canonical_2024-10_2025-09")
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -154,6 +254,9 @@ def main() -> None:
     cumulative_shortfall(folds)
     monthly_capture(folds)
     paired_differences(summary)
+    daily_distribution(summary)
+    difference_by_day_value(folds)
+    relative_cumulative_pnl(folds)
     print(f"Saved figures to {OUT_DIR}")
 
 

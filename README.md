@@ -53,7 +53,7 @@ perfect foresight the battery would have earned 96,962 EUR over the year.
 The similar-day naive forecast takes last week's prices on Mondays, Saturdays and Sundays and
 yesterday's prices on the other days. It is the standard benchmark in the electricity price
 forecasting literature. [docs/benchmark.md](docs/benchmark.md) has the full table, the protocol and
-more figures.
+more figures, including daily PnL quantiles, worst-day statistics and drawdowns.
 
 ## Findings
 
@@ -66,6 +66,16 @@ trained on squared error is rewarded for getting every hour's level right, and i
 extreme prices towards the mean. Those extremes are exactly what the optimiser trades on. This is
 the standard case for decision-focused learning, where the forecast is trained on the optimiser's
 regret, and these results are consistent with it.
+
+The daily distribution shows where the mean difference comes from. Median daily PnL is almost the
+same for every model (204 to 212 EUR). On the four fifths of days with the least arbitrage value,
+XGBoost earns 3.6 EUR/day more than the naive forecast (95% interval 0.4 to 6.8). On the most
+valuable fifth it earns 31.1 EUR/day less (-60.8 to -6.8). Its five worst days against the naive
+forecast cost 1,855 EUR, more than its whole shortfall for the year (1,229 EUR). The worst was 12
+December 2024: the price peaked at 936 EUR/MWh, and XGBoost's highest forecast was 306. XGBoost is
+the better model on ordinary days and loses on the days with the largest price swings.
+
+![XGBoost minus similar-day naive by day value](docs/figures/benchmark/difference_by_day_value.png)
 
 The optimiser matters more than the choice between these forecasts. On the same naive forecast, a
 greedy rule that charges in the cheapest third of hours and discharges in the dearest third captures

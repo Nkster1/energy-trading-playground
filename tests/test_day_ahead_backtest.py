@@ -9,7 +9,9 @@ import pytest
 from energy_trading.evaluation.day_ahead_backtest import (
     DayAheadBacktestConfig,
     bootstrap_capture,
+    daily_pnl_distribution,
     delivery_windows,
+    max_drawdown,
     paired_bootstrap_diff,
     run_fold,
 )
@@ -99,3 +101,21 @@ def test_similar_day_naive_uses_last_week_on_monday_and_yesterday_midweek():
         _, hourly = run_fold(lambda: SimilarDayNaive("price"), data, window, config)
         expected = hourly["actual"].to_numpy() - lag_hours  # price equals the hour index
         assert hourly["forecast"].to_numpy() == pytest.approx(expected)
+
+
+def test_max_drawdown_measures_fall_from_running_peak():
+    assert max_drawdown(np.array([5.0, -2.0, -3.0, 4.0, -1.0])) == pytest.approx(5.0)
+    assert max_drawdown(np.array([1.0, 2.0, 3.0])) == 0.0
+    assert max_drawdown(np.array([-2.0, 1.0])) == pytest.approx(2.0)  # losses from the start count
+
+
+def test_daily_pnl_distribution_quantiles_tail_and_baseline():
+    pnl = np.arange(1.0, 21.0) - 3.0  # -2..17
+    oracle = pnl + 10.0
+    stats = daily_pnl_distribution(pnl, oracle, baseline=pnl - np.where(np.arange(20) < 15, 1.0, -1.0))
+    assert stats["p50"] == pytest.approx(np.median(pnl))
+    assert stats["worst_day"] == -2.0 and stats["loss_days"] == 2
+    assert stats["tail_mean"] == pytest.approx(-2.0)  # worst 5% of 20 days is one day
+    assert stats["shortfall_p50"] == pytest.approx(10.0)
+    assert stats["win_rate"] == pytest.approx(0.75) and stats["loss_rate"] == pytest.approx(0.25)
+    assert stats["max_drawdown_vs_baseline"] == pytest.approx(5.0)

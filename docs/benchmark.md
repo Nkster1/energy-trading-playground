@@ -68,6 +68,52 @@ expensive third, in time order) captures 54.0%, against 88.9% for the MILP.
 
 ![Cumulative shortfall against perfect foresight](figures/benchmark/cumulative_shortfall.png)
 
+## Distribution of daily PnL and drawdowns
+
+Capture and the mean difference summarise the year in one number each. The table below shows the
+spread of daily PnL in EUR per day. "Worst 5% mean" is the average PnL of the worst 19 days (the
+expected shortfall of daily PnL at 5%). Max drawdown is the largest fall of cumulative PnL from its
+running peak. The last two columns compare each model with the similar-day naive forecast day by
+day: the share of days it earned strictly more, and the largest amount by which it fell behind the
+naive forecast from its best point in the year.
+
+| Model | Mean | p5 | p50 | p95 | Worst day | Loss days | Worst 5% mean | Max drawdown | Days ahead of naive | Max drawdown vs naive |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Similar-day naive | 236.2 | 20.2 | 212.3 | 496.8 | -48.6 | 9 | -1.8 | 48.6 | | |
+| XGBoost | 232.9 | 31.4 | 210.7 | 463.9 | -91.3 | 7 | 2.7 | 98.9 | 48% | 1,960 |
+| Last week's prices | 232.1 | 22.5 | 211.6 | 481.0 | -48.6 | 7 | -2.6 | 48.6 | 24% | 1,545 |
+| XGBoost + residual load | 231.3 | 29.5 | 210.7 | 465.3 | -84.8 | 7 | 0.2 | 84.8 | 46% | 2,453 |
+| Yesterday's prices | 229.2 | 21.3 | 207.1 | 480.7 | -81.6 | 8 | -0.3 | 81.6 | 16% | 2,949 |
+| MSTL | 226.7 | -1.5 | 203.7 | 480.6 | -177.9 | 20 | -42.3 | 177.9 | 41% | 4,052 |
+| XGBoost, q0.8 loss + tail weights | 223.0 | 14.9 | 205.1 | 457.2 | -73.0 | 13 | -14.7 | 90.3 | 35% | 5,046 |
+
+The two naive variants make the same forecast as the similar-day forecast on some weekdays, so
+their share of days ahead is low partly because of ties.
+
+![Daily PnL distribution](figures/benchmark/daily_pnl_distribution.png)
+
+The medians are within 9 EUR/day of each other (203.7 to 212.3), so the differences in the mean
+come from the tails. XGBoost has the best bad days: the highest 5th percentile (31.4 against 20.2)
+and the only positive mean over the worst 5% of days. It also has one of the lowest 95th
+percentiles (463.9 against 496.8), and that is where it loses.
+
+![XGBoost minus similar-day naive by day value](figures/benchmark/difference_by_day_value.png)
+
+Grouping the days by the oracle's PnL makes this clearer. On the four fifths of days with the least
+arbitrage value, XGBoost earns 3.6 EUR/day more than the naive forecast (95% interval 0.4 to 6.8).
+On the fifth with the most value it earns 31.1 EUR/day less (interval -60.8 to -6.8). Its five
+worst days against the naive forecast cost 1,855 EUR, more than its whole shortfall for the year
+(1,229 EUR). The largest is 12 December 2024, when the day-ahead price
+peaked at 936 EUR/MWh. XGBoost's highest forecast that day was 306 EUR/MWh and the naive forecast's
+was 445. Without those five days XGBoost would be ahead over the year.
+
+Absolute drawdowns are small. The battery starts and ends each day empty, so it can only lose
+money on a day by trading on a wrong price ordering, and no model had more than 20 losing days.
+The drawdown against the naive forecast is more informative: XGBoost was ahead at the start of
+November 2024, then fell 1,960 EUR behind that point by mid-February 2025, mostly on the days above.
+
+![Running PnL against the naive baseline](figures/benchmark/relative_cumulative_pnl.png)
+
 ## Limitations
 
 - One market, one year and one battery size. A longer battery needs the ranking of more hours to

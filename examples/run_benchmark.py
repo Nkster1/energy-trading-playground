@@ -31,6 +31,7 @@ from walk_forward_common import load_market_data, make_mstl
 from energy_trading.evaluation.day_ahead_backtest import (
     DayAheadBacktestConfig,
     bootstrap_capture,
+    daily_pnl_distribution,
     delivery_windows,
     paired_bootstrap_diff,
     run_fold,
@@ -140,6 +141,13 @@ def summarise(folds: pl.DataFrame, config: DayAheadBacktestConfig) -> tuple[pl.D
             "rmse": m["rmse"].mean(),
             "fit_s": m["fit_s"].mean(),
         }
+        row.update(
+            daily_pnl_distribution(
+                m["pnl_eur"].to_numpy(),
+                m["oracle_pnl_eur"].to_numpy(),
+                baseline=base["pnl_eur"].to_numpy() if base.height and key != BASELINE else None,
+            )
+        )
         if base.height and key != BASELINE:
             d, dlo, dhi = paired_bootstrap_diff(m["pnl_eur"].to_numpy(), base["pnl_eur"].to_numpy())
             row.update({"vs_baseline_eur_per_day": d, "vs_baseline_lo": dlo, "vs_baseline_hi": dhi})
@@ -182,6 +190,24 @@ def write_markdown(summary: pl.DataFrame, meta: dict, path: Path) -> None:
             f"| {r['pnl_eur']:,.0f} | {r['greedy_capture']:.1%} | {r['mean_spearman']:.2f} "
             f"| {r['wape']:.1f}% | {r['rmse']:.1f} | {vs} |"
         )
+    lines += [
+        "",
+        "Distribution of daily PnL (EUR/day). Tail mean is the mean of the worst 5% of days. Max drawdown is the",
+        "largest fall of cumulative PnL from its peak; vs naive it is the largest fall of the cumulative",
+        "difference to the baseline. Win rate is the share of days with strictly higher PnL than the baseline.",
+        "",
+        "| Model | Mean | p5 | p25 | p50 | p75 | p95 | Worst day | Loss days | Tail mean | Max drawdown "
+        "| Win rate vs naive | Max drawdown vs naive |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in summary.iter_rows(named=True):
+        win = f"{r['win_rate']:.0%}" if r.get("win_rate") is not None else ""
+        dd_vs = f"{r['max_drawdown_vs_baseline']:,.0f}" if r.get("max_drawdown_vs_baseline") is not None else ""
+        lines.append(
+            f"| {r['model_name']} | {r['mean']:.1f} | {r['p5']:.1f} | {r['p25']:.1f} | {r['p50']:.1f} "
+            f"| {r['p75']:.1f} | {r['p95']:.1f} | {r['worst_day']:.1f} | {r['loss_days']:.0f} "
+            f"| {r['tail_mean']:.1f} | {r['max_drawdown']:.1f} | {win} | {dd_vs} |"
+        )
     if meta["failures"]:
         lines += ["", f"{len(meta['failures'])} folds failed and were excluded; see summary.json."]
     path.write_text("\n".join(lines) + "\n")
@@ -194,12 +220,20 @@ def main() -> None:
     parser.add_argument("--models", default=",".join(model_registry(25)))
     parser.add_argument("--n-jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument(
+        "--resummarise", type=Path, default=None, help="Recompute summary files from an existing run's folds.csv"
+    )
     args = parser.parse_args()
 
     config = DayAheadBacktestConfig(
         first_delivery_day=date.fromisoformat(args.first_day),
         last_delivery_day=date.fromisoformat(args.last_day),
     )
+    if args.resummarise:
+        folds = pl.read_csv(args.resummarise / "folds.csv", try_parse_dates=True)
+        _write_summary(folds, config, args.resummarise)
+        return
+
     model_keys = [m.strip() for m in args.models.split(",") if m.strip()]
     unknown = set(model_keys) - set(model_registry(config.horizon))
     if unknown:
@@ -222,6 +256,10 @@ def main() -> None:
     if hourly:
         pl.concat(hourly, how="diagonal").write_parquet(out_dir / "hourly.parquet")
 
+    _write_summary(folds, config, out_dir)
+
+
+def _write_summary(folds: pl.DataFrame, config: DayAheadBacktestConfig, out_dir: Path) -> None:
     summary, meta = summarise(folds, config)
     summary.write_csv(out_dir / "summary.csv")
     (out_dir / "summary.json").write_text(json.dumps({"meta": meta, "models": summary.to_dicts()}, indent=2, default=str))

@@ -1,0 +1,15 @@
+Category,Plant Type,Dataset Field(s),Estimated LCOE (€-Cent / kWh),Notes
+Renewable,Solar PV,gen_solar,4.0 – 11.0,Cheapest source; highly dependent on scale (utility vs. rooftop).
+Renewable,Wind Onshore,gen_wind_onshore,4.0 – 9.0,Highly cost-effective; depends heavily on local wind yields.
+Renewable,Wind Offshore,gen_wind_offshore,7.0 – 12.0,"Higher capital costs but better, more consistent yields than onshore."
+Renewable,Hydro,"gen_hydro_run_of_river, gen_hydro_reservoir",4.0 – 10.0,Very low operational costs for old plants; 4-10 ct reflects new builds.
+Renewable,Waste,gen_waste,5.0 – 10.0,Often benefits from negative fuel costs (getting paid to dispose of waste).
+Renewable,Geothermal,gen_geothermal,12.0 – 18.0,"High upfront drilling costs, but provides reliable baseload power."
+Renewable,Biomass,gen_biomass,13.0 – 20.0+,Expensive due to continuous feedstock (fuel) costs.
+Fossil Fuel,Lignite (Brown Coal),gen_lignite,11.0 – 16.0,"Cheap domestic fuel, but highly sensitive to expensive CO2 certificate prices."
+Fossil Fuel,Fossil Gas,gen_fossil_gas,11.0 – 22.0,"Highly volatile; CCGT plants are cheaper, OCGT (peaker) plants are very expensive."
+Fossil Fuel,Hard Coal,gen_hard_coal,13.0 – 20.0,Driven by imported coal prices and high CO2 penalty costs.
+Fossil Fuel,Oil,gen_oil,25.0+,Rarely used except for emergency backup or extreme peak loads.
+Special,Nuclear,gen_nuclear,N/A (0),Germany shut down its last nuclear plants in April 2023.
+Special,Pumped Hydro,gen_hydro_pumped,Variable,Acts as a battery (storage); costs depend on the buy/sell price spread.
+Special,Other/Industrial,"gen_other, gen_other_renewable, gen_coal_gas",Variable,"Niche industrial byproducts (e.g., steelworks gas); costs depend on the parent industry."

@@ -1,0 +1,34 @@
+Iter 2 — Censoring Diagnostic + Empirical Bid Prices
+Data: post-2019 DE-LU market data (59,159 rows)
+
+CENSORING CLASSIFICATION
+  gen_hard_coal                   r=0.592  [CENSORED]
+  gen_lignite                     r=0.495  [CENSORED]
+  gen_nuclear                     r=0.230  [CENSORED]
+  gen_fossil_gas                  r=0.180  [CENSORED]
+  gen_waste                       r=0.158  [CENSORED]
+  gen_other_renewable             r=0.021  [UNCENSORED]
+  gen_geothermal                  r=-0.034  [UNCENSORED]
+  gen_biomass                     r=-0.068  [UNCENSORED]
+  gen_coal_gas                    r=-0.075  [UNCENSORED]
+  gen_oil                         r=-0.128  [UNCENSORED]
+  gen_solar                       r=-0.135  [UNCENSORED]
+  gen_wind_offshore               r=-0.194  [ANTI_CORRELATED]
+  gen_hydro_run_of_river          r=-0.248  [ANTI_CORRELATED]
+  gen_wind_onshore                r=-0.268  [ANTI_CORRELATED]
+
+EMPIRICAL BID PRICES vs LCOE
+  gen_oil                         empirical=71.8 EUR/MWh  lcoe=250–250 EUR/MWh  n=59118
+  gen_coal_gas                    empirical=135.9 EUR/MWh  lcoe=nan–nan EUR/MWh  n=36
+  gen_lignite                     empirical=138.0 EUR/MWh  lcoe=110–160 EUR/MWh  n=33
+  gen_hard_coal                   empirical=138.0 EUR/MWh  lcoe=130–200 EUR/MWh  n=34
+  gen_wind_offshore               empirical=138.0 EUR/MWh  lcoe=70–120 EUR/MWh  n=11
+  gen_hydro_run_of_river          empirical=138.0 EUR/MWh  lcoe=40–100 EUR/MWh  n=11
+  gen_biomass                     empirical=138.0 EUR/MWh  lcoe=130–200 EUR/MWh  n=11
+  gen_waste                       empirical=138.0 EUR/MWh  lcoe=50–100 EUR/MWh  n=11
+  gen_other_renewable             empirical=138.0 EUR/MWh  lcoe=nan–nan EUR/MWh  n=11
+  gen_geothermal                  empirical=138.0 EUR/MWh  lcoe=120–180 EUR/MWh  n=11
+  gen_fossil_gas                  empirical=142.3 EUR/MWh  lcoe=110–220 EUR/MWh  n=83
+  gen_solar                       empirical=nan EUR/MWh  lcoe=40–110 EUR/MWh  n=0
+  gen_wind_onshore                empirical=nan EUR/MWh  lcoe=40–90 EUR/MWh  n=3
+  gen_nuclear                     empirical=nan EUR/MWh  lcoe=nan–nan EUR/MWh  n=3

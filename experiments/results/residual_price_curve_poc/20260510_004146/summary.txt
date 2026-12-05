@@ -1,0 +1,44 @@
+Residual-Demand-to-Price Curve POC
+===================================
+
+Post-2019 DE-LU rows used: 59,136
+N bins: 20
+CV: 3-fold expanding window
+
+Part A — Perfect-residual-demand synthesis (3-fold CV):
+    variant  wape_mean  mae_mean  bias_mean
+ global_p80  57.525210 65.627865 -29.071131
+quarter_p50  61.031926 75.800580 -72.652563
+ global_p50  61.354462 76.000454 -72.483265
+quarter_p80  63.120824 71.021791 -23.633121
+ global_p90  74.377061 78.287237   4.636178
+
+Part A — PnL by variant (3-fold CV):
+    variant  pnl_capture_mean  pnl_eur_total
+ global_p90         40.016667       2317.186
+quarter_p50         34.196667       2101.611
+ global_p50         32.510000       1858.976
+ global_p80         28.360000       1591.813
+quarter_p80         21.256667       1335.462
+
+Part B — compound error (iter09 fold subsets):
+                           source      wape       mae       bias
+      curve_global_p50_perfect_rd 26.543812 22.396803 -15.088276
+     curve_global_p50_forecast_rd 37.750053 31.852263  -1.439184
+     curve_quarter_p50_perfect_rd 26.047947 21.978408 -17.623697
+     supply_stack_iter08_post2019 29.940000       NaN        NaN
+supply_stack_iter09_perfect_input 27.490000       NaN        NaN
+
+References:
+  supply-stack iter08 (post2019): WAPE=29.94%
+  supply-stack iter09 perfect_input: WAPE=27.49%, PnL capture=51.42%
+  supply-stack iter09 forecast: WAPE=54.18%, PnL capture=21.39%
+  locked baseline PnL capture: 85.76%
+
+Plots saved:
+  01_scatter_with_curves.png
+  02_calibration_by_bin.png
+  03_price_trace_representative_month.png
+  04_tail_error_top5pct.png
+  05_quarter_curve_comparison.png
+  06_pnl_comparison.png

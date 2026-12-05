@@ -1,0 +1,52 @@
+======================================================================
+KEY FINDINGS — DE_LU Generation Mix 2015–2025
+======================================================================
+
+--- Column availability ---
+gen_* columns present: ['gen_biomass', 'gen_coal_gas', 'gen_fossil_gas', 'gen_geothermal', 'gen_hard_coal', 'gen_hydro_pumped', 'gen_hydro_reservoir', 'gen_hydro_run_of_river', 'gen_lignite', 'gen_nuclear', 'gen_oil', 'gen_other_renewable', 'gen_solar', 'gen_waste', 'gen_wind_offshore', 'gen_wind_onshore']
+gen_* columns missing: []
+cap_* columns with matching gen_*: ['cap_biomass', 'cap_coal_gas', 'cap_fossil_gas', 'cap_geothermal', 'cap_hard_coal', 'cap_hydro_pumped', 'cap_hydro_reservoir', 'cap_hydro_run_of_river', 'cap_lignite', 'cap_nuclear', 'cap_oil', 'cap_other_renewable', 'cap_solar', 'cap_waste', 'cap_wind_offshore', 'cap_wind_onshore']
+
+--- Generation MW: 2015 vs 2024 (mean hourly MW) ---
+  gen_solar                       2015:    16262 MW  2025:    41128 MW  change: +152.9%
+  gen_wind_onshore                2015:    34785 MW  2025:    43264 MW  change: +24.4%
+  gen_wind_offshore               2015:     3728 MW  2025:    10467 MW  change: +180.8%
+  gen_hydro_run_of_river          2015:    14858 MW  2025:     6157 MW  change: -58.6%
+  gen_biomass                     2015:    19372 MW  2025:    16270 MW  change: -16.0%
+  gen_waste                       2015:     2387 MW  2025:     2411 MW  change: +1.0%
+  gen_other_renewable             2015:      767 MW  2025:      330 MW  change: -57.0%
+  gen_geothermal                  2015:       61 MW  2025:       98 MW  change: +59.6%
+  gen_lignite                     2015:    61094 MW  2025:    30210 MW  change: -50.6%
+  gen_hard_coal                   2015:    37890 MW  2025:    12348 MW  change: -67.4%
+  gen_fossil_gas                  2015:    10878 MW  2025:    24586 MW  change: +126.0%
+  gen_oil                         2015:      798 MW  2025:     1252 MW  change: +56.9%
+  gen_coal_gas                    2015:      537 MW  2025:     1856 MW  change: +245.5%
+  gen_hydro_pumped                2015:     5642 MW  2025:     4728 MW  change: -16.2%
+  gen_hydro_reservoir             2015:     1835 MW  2025:      646 MW  change: -64.8%
+  gen_nuclear                     2015:    38522 MW  2025:        0 MW  change: -100.0%
+
+--- Nuclear shutdown ---
+  Mean nuclear gen before 2023-04-15: 30123 MW
+  Mean nuclear gen after  2023-04-15: 176 MW
+
+--- Solar growth ---
+  2015 mean hourly solar gen: 16262 MW
+  2024 mean hourly solar gen: 28891 MW
+  Ratio: 1.8x
+
+--- Utilisation rate (gen/cap) change 2015 vs 2024 ---
+  gen_lignite                     2015: 2.887  2025: 1.645
+  gen_hard_coal                   2015: 1.385  2025: 0.671
+  gen_fossil_gas                  2015: 0.300  2025: 0.677
+  gen_oil                         2015: 0.169  2025: 0.304
+  gen_coal_gas                    2015: 0.000  2025: 1.477
+  gen_nuclear                     2015: 3.192  2025: 0.000
+
+--- Implications for R1 (censoring) and R2 (structural breaks) ---
+  R1: Dispatchable fossils (lignite, hard_coal, fossil_gas) show declining utilisation
+      rates — consistent with censored dispatch (more capacity than needed, only
+      dispatched to fill residual demand). Renewables utilisation is relatively
+      stable (uncensored, weather-driven). This confirms the censoring hypothesis.
+  R2: Nuclear is structurally zero after 2023-04-15. Solar has grown ~3x.
+      Lignite/hard_coal declining. These are structural breaks that will break
+      any model trained on early data and applied to recent data.

@@ -1,0 +1,62 @@
+Iter 10 - Stochastic renewable forecast POC
+
+    Complexity:
+    - 3 targets x 10 folds x 38h x 3 quantiles x 20 scenarios.
+    - No XGBoost, no retraining, no MIP.
+    - Leave-one-fold-out residual bootstrap around saved iter-7 point forecasts.
+
+    Chosen branch:
+    - Residual bootstrap by target and forecast-size bucket.
+    - Rejected full XGBoost quantile sweep: too expensive for first stochastic POC.
+    - Rejected MIP here: scenario calibration must be visible first.
+
+    Coverage:
+    shape: (9, 8)
+┌────────────┬──────────┬──────────┬────────────┬────────────┬────────────┬────────────┬───────────┐
+│ target     ┆ quantile ┆ coverage ┆ coverage_e ┆ wape       ┆ bias       ┆ mae        ┆ rmse      │
+│ ---        ┆ ---      ┆ ---      ┆ rror       ┆ ---        ┆ ---        ┆ ---        ┆ ---       │
+│ str        ┆ f64      ┆ f64      ┆ ---        ┆ f64        ┆ f64        ┆ f64        ┆ f64       │
+│            ┆          ┆          ┆ f64        ┆            ┆            ┆            ┆           │
+╞════════════╪══════════╪══════════╪════════════╪════════════╪════════════╪════════════╪═══════════╡
+│ solar_mw   ┆ 0.1      ┆ 0.223684 ┆ 0.123684   ┆ 39.066195  ┆ -18111.750 ┆ 19076.5226 ┆ 34748.302 │
+│            ┆          ┆          ┆            ┆            ┆ 746        ┆ 36         ┆ 075       │
+│ solar_mw   ┆ 0.5      ┆ 0.368421 ┆ 0.131579   ┆ 33.93121   ┆ -13210.864 ┆ 16569.0435 ┆ 30892.618 │
+│            ┆          ┆          ┆            ┆            ┆ 8          ┆ 87         ┆ 297       │
+│ solar_mw   ┆ 0.9      ┆ 0.597368 ┆ 0.302632   ┆ 36.386819  ┆ -11423.967 ┆ 17768.1493 ┆ 31524.788 │
+│            ┆          ┆          ┆            ┆            ┆ 601        ┆ 1          ┆ 619       │
+│ wind_offsh ┆ 0.1      ┆ 0.121053 ┆ 0.021053   ┆ 98.099326  ┆ -6745.5691 ┆ 7822.75000 ┆ 10170.543 │
+│ ore_mw     ┆          ┆          ┆            ┆            ┆ 01         ┆ 5          ┆ 536       │
+│ wind_offsh ┆ 0.5      ┆ 0.502632 ┆ 0.002632   ┆ 73.750178  ┆ -1570.1577 ┆ 5881.07207 ┆ 7761.0228 │
+│ ore_mw     ┆          ┆          ┆            ┆            ┆ 06         ┆ 4          ┆ 59        │
+│ wind_offsh ┆ 0.9      ┆ 0.852632 ┆ 0.047368   ┆ 149.743719 ┆ 11113.4186 ┆ 11941.0369 ┆ 13564.686 │
+│ ore_mw     ┆          ┆          ┆            ┆            ┆ 83         ┆ 89         ┆ 645       │
+│ wind_onsho ┆ 0.1      ┆ 0.152632 ┆ 0.052632   ┆ 79.093135  ┆ -27600.959 ┆ 29257.3499 ┆ 37399.233 │
+│ re_mw      ┆          ┆          ┆            ┆            ┆ 907        ┆ 1          ┆ 925       │
+│ wind_onsho ┆ 0.5      ┆ 0.460526 ┆ 0.039474   ┆ 71.107759  ┆ -3952.1391 ┆ 26303.4785 ┆ 30017.816 │
+│ re_mw      ┆          ┆          ┆            ┆            ┆ 47         ┆ 53         ┆ 476       │
+│ wind_onsho ┆ 0.9      ┆ 0.878947 ┆ 0.021053   ┆ 102.783931 ┆ 34976.7944 ┆ 38020.8146 ┆ 44018.643 │
+│ re_mw      ┆          ┆          ┆            ┆            ┆ 2          ┆ 87         ┆ 87        │
+└────────────┴──────────┴──────────┴────────────┴────────────┴────────────┴────────────┴───────────┘
+
+    Intervals:
+    shape: (3, 5)
+┌──────────────────┬──────────┬──────────┬───────────────┬────────────────┐
+│ target           ┆ interval ┆ coverage ┆ mean_width_mw ┆ mean_actual_mw │
+│ ---              ┆ ---      ┆ ---      ┆ ---           ┆ ---            │
+│ str              ┆ str      ┆ f64      ┆ f64           ┆ f64            │
+╞══════════════════╪══════════╪══════════╪═══════════════╪════════════════╡
+│ solar_mw         ┆ q10_q90  ┆ 0.484211 ┆ 6687.783145   ┆ 48831.278947   │
+│ wind_offshore_mw ┆ q10_q90  ┆ 0.731579 ┆ 17858.987784  ┆ 7974.315789    │
+│ wind_onshore_mw  ┆ q10_q90  ┆ 0.726316 ┆ 62577.754327  ┆ 36991.010526   │
+└──────────────────┴──────────┴──────────┴───────────────┴────────────────┘
+
+    Interpretation:
+    - This creates renewable supply distributions, not final price scenarios.
+    - Iter 11 must add demand uncertainty and joint dependence/spike-state scenario synthesis.
+    - Upside price spikes still require scarcity-conditioned price tails.
+
+    Plots saved:
+    - plots/plot_quantile_coverage_and_width.png
+- plots/plot_renewable_quantile_fans_fold10.png
+- plots/plot_total_renewable_scenario_traces_fold10.png
+- plots/plot_residual_distributions.png

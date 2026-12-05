@@ -1,0 +1,39 @@
+Iter 4 — Solar Utilisation-Rate Forecast (RidgeForecaster)
+  ===========================================================
+  Data: DE_LU post-2019, 59,159 rows
+  Target: gen_solar / cap_solar (utilisation rate, clipped [0,1])
+  Forecaster: RidgeCV(H=38,alphas=[0.1, 1.0, 10.0, 100.0])
+  Horizon: 38h  |  Folds: 10  |  Forecast hour: 10:00 UTC
+  Test frequency: every 19 days
+
+  RESULTS
+  -------
+  Mean WAPE : 43.46% +/- 4.74%
+  Mean Bias : +0.031509
+  Mean RMSE : 0.221426
+
+  Per-fold WAPE (month: WAPE%):
+    2025-04: 45.03%
+2025-04: 40.32%
+2025-05: 41.27%
+2025-06: 39.67%
+2025-06: 39.94%
+2025-07: 39.26%
+2025-08: 40.46%
+2025-08: 44.58%
+2025-09: 50.43%
+2025-09: 53.67%
+
+  INTERPRETATION
+  --------------
+  - Solar utilisation rate forecasting with pure temporal features
+    (no NWP, no cloud cover) is expected to yield WAPE ~30-50%.
+  - The cyclic features (sin/cos hour, sin/cos doy) capture the
+    deterministic envelope of solar production.
+  - Lag-24h and lag-168h capture persistence and weekly regime.
+  - Residuals are dominated by cloud-cover variability — the irreducible
+    error without weather inputs.
+  - Folds with high WAPE likely correspond to high solar season (summer)
+    where absolute MW are larger but weather volatility is higher.
+  - Negative bias = model under-forecasts mean utilisation.
+  - Positive bias = model over-forecasts (predicting too much production).

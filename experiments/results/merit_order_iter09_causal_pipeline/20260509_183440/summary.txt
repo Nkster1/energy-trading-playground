@@ -1,0 +1,110 @@
+Iter 9 - Deterministic causal pipeline
+
+    Complexity:
+    - Reused iter-7 saved forecasts; no retraining.
+    - 10 folds x 38h x 3 price variants.
+    - Dispatchable availability uses iter-8 oracle proxy max(cap, actual gen) to avoid known cap artifacts.
+
+    Variants:
+    - perfect_input: actual supply + actual demand through the stack.
+    - forecast_primary: RF solar, Ridge wind_onshore, RF wind_offshore, RF demand, rolling hydro/small renewables.
+    - forecast_offshore_ridge_sensitivity: same, but Ridge wind_offshore.
+
+    Main result:
+    - forecast_primary price WAPE=54.18%, bias=28.59 EUR/MWh.
+    - forecast_primary PnL capture=21.39%,
+      delta vs locked=-64.37 points,
+      delta vs v1 best=-69.37 points.
+    - perfect_input stack PnL capture=51.42%, price WAPE=27.49%.
+    - offshore Ridge sensitivity PnL capture=21.46%, price WAPE=54.04%.
+
+    Interpretation:
+    - Deterministic point pipeline cannot express shortage spikes; continue to stochastic iter 10-12.
+    - Compare forecast_primary vs perfect_input to separate component forecast error from synthesis error.
+    - PnL result is POC, not deployable, because dispatchable availability still uses an oracle proxy.
+
+    Component forecast inputs:
+    shape: (4, 4)
+┌──────────────────┬───────┬───────────┬───────────────┐
+│ component        ┆ model ┆ wape      ┆ bias          │
+│ ---              ┆ ---   ┆ ---       ┆ ---           │
+│ str              ┆ str   ┆ f64       ┆ f64           │
+╞══════════════════╪═══════╪═══════════╪═══════════════╡
+│ solar_mw         ┆ rf    ┆ 34.19588  ┆ -14884.599265 │
+│ wind_onshore_mw  ┆ ridge ┆ 58.925849 ┆ -1590.353283  │
+│ wind_offshore_mw ┆ rf    ┆ 81.309053 ┆ 1907.324536   │
+│ demand_mw        ┆ rf    ┆ 3.147637  ┆ -329.68117    │
+└──────────────────┴───────┴───────────┴───────────────┘
+
+    Overall metrics:
+    shape: (3, 12)
+┌───────────┬──────────┬───────────┬───────────┬───┬───────────┬───────────┬───────────┬───────────┐
+│ variant   ┆ n_points ┆ wape      ┆ bias      ┆ … ┆ pnl_captu ┆ delta_vs_ ┆ delta_vs_ ┆ delta_vs_ │
+│ ---       ┆ ---      ┆ ---       ┆ ---       ┆   ┆ re        ┆ locked_ca ┆ v1_best_c ┆ locked_pn │
+│ str       ┆ i64      ┆ f64       ┆ f64       ┆   ┆ ---       ┆ pture     ┆ apture    ┆ l_eur     │
+│           ┆          ┆           ┆           ┆   ┆ f64       ┆ ---       ┆ ---       ┆ ---       │
+│           ┆          ┆           ┆           ┆   ┆           ┆ f64       ┆ f64       ┆ f64       │
+╞═══════════╪══════════╪═══════════╪═══════════╪═══╪═══════════╪═══════════╪═══════════╪═══════════╡
+│ forecast_ ┆ 380      ┆ 54.041539 ┆ 28.393566 ┆ … ┆ 21.464122 ┆ -64.29587 ┆ -69.29587 ┆ -2075.477 │
+│ offshore_ ┆          ┆           ┆           ┆   ┆           ┆ 8         ┆ 8         ┆ 222       │
+│ ridge_sen ┆          ┆           ┆           ┆   ┆           ┆           ┆           ┆           │
+│ sit…      ┆          ┆           ┆           ┆   ┆           ┆           ┆           ┆           │
+│ forecast_ ┆ 380      ┆ 54.180608 ┆ 28.585092 ┆ … ┆ 21.387797 ┆ -64.37220 ┆ -69.37220 ┆ -2077.927 │
+│ primary   ┆          ┆           ┆           ┆   ┆           ┆ 3         ┆ 3         ┆ 556       │
+│ perfect_i ┆ 380      ┆ 27.490709 ┆ 9.785395  ┆ … ┆ 51.418009 ┆ -34.34199 ┆ -39.34199 ┆ -1113.839 │
+│ nput      ┆          ┆           ┆           ┆   ┆           ┆ 1         ┆ 1         ┆ 556       │
+└───────────┴──────────┴───────────┴───────────┴───┴───────────┴───────────┴───────────┴───────────┘
+
+    Fold metrics:
+    shape: (30, 10)
+┌────────────┬──────┬────────────┬───────────┬───┬───────────┬────────────┬────────────┬───────────┐
+│ variant    ┆ fold ┆ test_times ┆ wape      ┆ … ┆ rmse      ┆ pnl_eur    ┆ oracle_pnl ┆ pnl_captu │
+│ ---        ┆ ---  ┆ tamp       ┆ ---       ┆   ┆ ---       ┆ ---        ┆ _eur       ┆ re        │
+│ str        ┆ i64  ┆ ---        ┆ f64       ┆   ┆ f64       ┆ f64        ┆ ---        ┆ ---       │
+│            ┆      ┆ datetime[μ ┆           ┆   ┆           ┆            ┆ f64        ┆ f64       │
+│            ┆      ┆ s, UTC]    ┆           ┆   ┆           ┆            ┆            ┆           │
+╞════════════╪══════╪════════════╪═══════════╪═══╪═══════════╪════════════╪════════════╪═══════════╡
+│ forecast_o ┆ 1    ┆ 2025-04-10 ┆ 93.717543 ┆ … ┆ 78.620845 ┆ 0.0        ┆ 275.144667 ┆ 0.0       │
+│ ffshore_ri ┆      ┆ 10:00:00   ┆           ┆   ┆           ┆            ┆            ┆           │
+│ dge_sensit ┆      ┆ UTC        ┆           ┆   ┆           ┆            ┆            ┆           │
+│ …          ┆      ┆            ┆           ┆   ┆           ┆            ┆            ┆           │
+│ forecast_o ┆ 2    ┆ 2025-04-29 ┆ 67.470651 ┆ … ┆ 72.301526 ┆ 100.277    ┆ 325.694222 ┆ 30.788695 │
+│ ffshore_ri ┆      ┆ 10:00:00   ┆           ┆   ┆           ┆            ┆            ┆           │
+│ dge_sensit ┆      ┆ UTC        ┆           ┆   ┆           ┆            ┆            ┆           │
+│ …          ┆      ┆            ┆           ┆   ┆           ┆            ┆            ┆           │
+│ forecast_o ┆ 3    ┆ 2025-05-18 ┆ 45.442094 ┆ … ┆ 48.195174 ┆ 266.206333 ┆ 371.180778 ┆ 71.718782 │
+│ ffshore_ri ┆      ┆ 10:00:00   ┆           ┆   ┆           ┆            ┆            ┆           │
+│ dge_sensit ┆      ┆ UTC        ┆           ┆   ┆           ┆            ┆            ┆           │
+│ …          ┆      ┆            ┆           ┆   ┆           ┆            ┆            ┆           │
+│ forecast_o ┆ 4    ┆ 2025-06-06 ┆ 58.429776 ┆ … ┆ 46.876634 ┆ 0.0        ┆ 240.624556 ┆ 0.0       │
+│ ffshore_ri ┆      ┆ 10:00:00   ┆           ┆   ┆           ┆            ┆            ┆           │
+│ dge_sensit ┆      ┆ UTC        ┆           ┆   ┆           ┆            ┆            ┆           │
+│ …          ┆      ┆            ┆           ┆   ┆           ┆            ┆            ┆           │
+│ forecast_o ┆ 5    ┆ 2025-06-25 ┆ 42.077539 ┆ … ┆ 51.245202 ┆ 0.0        ┆ 402.972444 ┆ 0.0       │
+│ ffshore_ri ┆      ┆ 10:00:00   ┆           ┆   ┆           ┆            ┆            ┆           │
+│ dge_sensit ┆      ┆ UTC        ┆           ┆   ┆           ┆            ┆            ┆           │
+│ …          ┆      ┆            ┆           ┆   ┆           ┆            ┆            ┆           │
+│ …          ┆ …    ┆ …          ┆ …         ┆ … ┆ …         ┆ …          ┆ …          ┆ …         │
+│ perfect_in ┆ 6    ┆ 2025-07-14 ┆ 22.039086 ┆ … ┆ 25.486407 ┆ 59.172778  ┆ 161.931778 ┆ 36.541795 │
+│ put        ┆      ┆ 10:00:00   ┆           ┆   ┆           ┆            ┆            ┆           │
+│            ┆      ┆ UTC        ┆           ┆   ┆           ┆            ┆            ┆           │
+│ perfect_in ┆ 7    ┆ 2025-08-02 ┆ 33.452111 ┆ … ┆ 24.616627 ┆ 164.151    ┆ 217.205667 ┆ 75.573995 │
+│ put        ┆      ┆ 10:00:00   ┆           ┆   ┆           ┆            ┆            ┆           │
+│            ┆      ┆ UTC        ┆           ┆   ┆           ┆            ┆            ┆           │
+│ perfect_in ┆ 8    ┆ 2025-08-21 ┆ 20.96487  ┆ … ┆ 21.664514 ┆ 187.734667 ┆ 196.605889 ┆ 95.487815 │
+│ put        ┆      ┆ 10:00:00   ┆           ┆   ┆           ┆            ┆            ┆           │
+│            ┆      ┆ UTC        ┆           ┆   ┆           ┆            ┆            ┆           │
+│ perfect_in ┆ 9    ┆ 2025-09-09 ┆ 34.83018  ┆ … ┆ 60.284391 ┆ 0.0        ┆ 405.878778 ┆ 0.0       │
+│ put        ┆      ┆ 10:00:00   ┆           ┆   ┆           ┆            ┆            ┆           │
+│            ┆      ┆ UTC        ┆           ┆   ┆           ┆            ┆            ┆           │
+│ perfect_in ┆ 10   ┆ 2025-09-28 ┆ 31.23837  ┆ … ┆ 58.825185 ┆ 213.473778 ┆ 613.154778 ┆ 34.815643 │
+│ put        ┆      ┆ 10:00:00   ┆           ┆   ┆           ┆            ┆            ┆           │
+│            ┆      ┆ UTC        ┆           ┆   ┆           ┆            ┆            ┆           │
+└────────────┴──────┴────────────┴───────────┴───┴───────────┴────────────┴────────────┴───────────┘
+
+    Plots saved:
+    - plots/plot_price_scatter_and_fold_wape.png
+- plots/plot_price_trace_median_fold.png
+- plots/plot_pnl_cumulative_and_capture.png
+- plots/plot_primary_residual_by_horizon_hour.png
+- plots/plot_primary_layer_and_residual_demand.png

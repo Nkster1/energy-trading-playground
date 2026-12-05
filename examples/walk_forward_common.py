@@ -13,15 +13,21 @@ import polars as pl
 from statsforecast.models import Naive
 
 from energy_trading.forecast.models.base import ForecastResult, IForecaster
-from energy_trading.forecast.models.ml.mlforecast_xgboost import MLForecastXGBoost, MLForecastXGBoostMultiQuantile
+from energy_trading.forecast.models.ml.mlforecast_xgboost import (
+    MLForecastXGBoost,
+    MLForecastXGBoostMultiQuantile,
+    MLForecastXGBoostWithPhysics,
+    MLForecastXGBoostWithResidualLoad,
+)
 from energy_trading.forecast.models.statistical.mstl import MSTLForecaster
 from energy_trading.forecast.models.statistical.sarimax import SARIMAXForecaster
 from energy_trading.forecast.models.statistical.seasonal_naive import SeasonalNaive
 
-DEFAULT_MARKET_DATA_PATH = Path("DE_LU_market_data_20150101_20251001.parquet")
+DEFAULT_MARKET_DATA_PATH = Path("data/market/DE_LU_market_data_20150101_20251001.parquet")
 MODEL_HELP = (
     "Comma-separated model keys: seasonal_naive,mstl,sarimax,perfect,"
-    "xgboost,xgboost_quantile,xgboost_tailweight,xgboost_combined,xgboost_multi_quantile"
+    "xgboost,xgboost_quantile,xgboost_tailweight,xgboost_combined,xgboost_multi_quantile,"
+    "xgboost_physics,xgboost_residload"
 )
 
 
@@ -200,6 +206,26 @@ def make_model(model_key: str, horizon: int) -> IForecaster:
             lags=_XGB_LAGS,
             xgb_params=dict(_XGB_BASE_PARAMS),
             rolling_windows=[24, 168],
+        ),
+        "xgboost_physics": lambda: MLForecastXGBoostWithPhysics(
+            quantity_name="price",
+            max_horizon=horizon,
+            freq="1h",
+            lags=_XGB_LAGS,
+            rolling_windows=[24, 168],
+            physical_lags=[24, 168],
+            xgb_params=dict(_XGB_BASE_PARAMS),
+            model_name_override="XGB-physics",
+        ),
+        "xgboost_residload": lambda: MLForecastXGBoostWithResidualLoad(
+            quantity_name="price",
+            max_horizon=horizon,
+            freq="1h",
+            lags=_XGB_LAGS,
+            rolling_windows=[24, 168],
+            resid_lags=[24, 168],
+            xgb_params=dict(_XGB_BASE_PARAMS),
+            model_name_override="XGB-residload",
         ),
     }
 

@@ -1,0 +1,417 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Energy Trading Market Data Schema",
+  "description": "Schema for energy market data including generation, demand, capacity, and price information for the DE_LU (Germany-Luxembourg) bidding zone",
+  "type": "object",
+  "properties": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp of the observation in ISO 8601 format with timezone offset",
+      "examples": [
+        "2015-01-01 00:00:00+01:00",
+        "2020-09-14 07:00:00+02:00",
+        "2025-09-30 15:00:00+02:00"
+      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}[+\\-]\\d{2}:\\d{2}$"
+    },
+    "country": {
+      "type": "string",
+      "description": "Country or bidding zone code (typically DE_LU for Germany-Luxembourg)",
+      "examples": ["DE_LU"],
+      "enum": ["DE_LU"]
+    },
+    "gen_biomass": {
+      "type": ["number", "null"],
+      "description": "Biomass generation in MW (megawatts)",
+      "examples": [20058.0, 17943.0, 16149.0],
+      "minimum": 0
+    },
+    "gen_biomass_consumption": {
+      "type": ["number", "null"],
+      "description": "Biomass consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "gen_lignite": {
+      "type": ["number", "null"],
+      "description": "Lignite (brown coal) generation in MW",
+      "examples": [62749.0, 45103.0, 35084.0],
+      "minimum": 0
+    },
+    "gen_lignite_consumption": {
+      "type": ["number", "null"],
+      "description": "Lignite consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "gen_coal_gas": {
+      "type": ["number", "null"],
+      "description": "Coal gas generation in MW",
+      "examples": [0.0, 2199.0, 2135.0],
+      "minimum": 0
+    },
+    "gen_coal_gas_consumption": {
+      "type": ["number", "null"],
+      "description": "Coal gas consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "gen_fossil_gas": {
+      "type": ["number", "null"],
+      "description": "Fossil gas (natural gas) generation in MW",
+      "examples": [9004.0, 34707.0, 35378.0],
+      "minimum": 0
+    },
+    "gen_fossil_gas_consumption": {
+      "type": ["number", "null"],
+      "description": "Fossil gas consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "gen_hard_coal": {
+      "type": ["number", "null"],
+      "description": "Hard coal generation in MW",
+      "examples": [12938.0, 36781.0, 16063.0],
+      "minimum": 0
+    },
+    "gen_hard_coal_consumption": {
+      "type": ["number", "null"],
+      "description": "Hard coal consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "gen_oil": {
+      "type": ["number", "null"],
+      "description": "Oil generation in MW",
+      "examples": [706.0, 1685.0, 1136.0],
+      "minimum": 0
+    },
+    "gen_oil_consumption": {
+      "type": ["number", "null"],
+      "description": "Oil consumption in MW",
+      "examples": [17.0, 19.0, 0.0],
+      "minimum": 0
+    },
+    "gen_geothermal": {
+      "type": ["number", "null"],
+      "description": "Geothermal generation in MW",
+      "examples": [52.0, 73.0, 84.0],
+      "minimum": 0
+    },
+    "gen_geothermal_consumption": {
+      "type": ["number", "null"],
+      "description": "Geothermal consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "gen_hydro_pumped": {
+      "type": ["number", "null"],
+      "description": "Pumped hydro storage generation in MW (when generating electricity)",
+      "examples": [2727.0, 3130.0, 172.0],
+      "minimum": 0
+    },
+    "gen_hydro_pumped_consumption": {
+      "type": ["number", "null"],
+      "description": "Pumped hydro storage consumption in MW (when pumping water uphill)",
+      "examples": [4042.0, 7797.0, 7935.0],
+      "minimum": 0
+    },
+    "gen_hydro_run_of_river": {
+      "type": ["number", "null"],
+      "description": "Run-of-river hydro generation in MW",
+      "examples": [10742.0, 6427.0, 5882.0],
+      "minimum": 0
+    },
+    "gen_hydro_run_of_river_consumption": {
+      "type": ["number", "null"],
+      "description": "Run-of-river hydro consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "gen_hydro_reservoir": {
+      "type": ["number", "null"],
+      "description": "Reservoir hydro generation in MW",
+      "examples": [1122.0, 652.0, 48.0],
+      "minimum": 0
+    },
+    "gen_hydro_reservoir_consumption": {
+      "type": ["number", "null"],
+      "description": "Reservoir hydro consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "gen_nuclear": {
+      "type": ["number", "null"],
+      "description": "Nuclear generation in MW (note: Germany phased out nuclear, so recent values are 0.0)",
+      "examples": [42842.0, 31643.0, 0.0],
+      "minimum": 0
+    },
+    "gen_nuclear_consumption": {
+      "type": ["number", "null"],
+      "description": "Nuclear consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "gen_other": {
+      "type": ["number", "null"],
+      "description": "Other generation types in MW (miscellaneous generation not categorized elsewhere)",
+      "examples": [2220.0, 1188.0, 896.0],
+      "minimum": 0
+    },
+    "gen_other_consumption": {
+      "type": ["number", "null"],
+      "description": "Other consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "gen_other_renewable": {
+      "type": ["number", "null"],
+      "description": "Other renewable generation in MW (renewables not categorized elsewhere)",
+      "examples": [904.0, 625.0, 280.0],
+      "minimum": 0
+    },
+    "gen_other_renewable_consumption": {
+      "type": ["number", "null"],
+      "description": "Other renewable consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "gen_solar": {
+      "type": ["number", "null"],
+      "description": "Solar PV generation in MW (varies with time of day and season)",
+      "examples": [0.0, 6135.0, 78916.0],
+      "minimum": 0
+    },
+    "gen_solar_consumption": {
+      "type": ["number", "null"],
+      "description": "Solar consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "gen_waste": {
+      "type": ["number", "null"],
+      "description": "Waste-to-energy generation in MW",
+      "examples": [1241.0, 3109.0, 2934.0],
+      "minimum": 0
+    },
+    "gen_waste_consumption": {
+      "type": ["number", "null"],
+      "description": "Waste consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "gen_wind_offshore": {
+      "type": ["number", "null"],
+      "description": "Offshore wind generation in MW",
+      "examples": [2084.0, 3845.0, 1252.0],
+      "minimum": 0
+    },
+    "gen_wind_onshore": {
+      "type": ["number", "null"],
+      "description": "Onshore wind generation in MW",
+      "examples": [35702.0, 12416.0, 13186.0],
+      "minimum": 0
+    },
+    "gen_wind_onshore_consumption": {
+      "type": ["number", "null"],
+      "description": "Onshore wind consumption in MW (typically 0.0 for generation sources)",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "orig_bidding_zone_generation": {
+      "type": ["string", "null"],
+      "description": "Original bidding zone code for generation data (may differ from country field if data is aggregated)",
+      "examples": ["DE_AT_LU", "DE_LU"]
+    },
+    "demand": {
+      "type": ["number", "null"],
+      "description": "Electricity demand (load) in MW for the specified bidding zone",
+      "examples": [205970.0, 235823.0, 239456.0],
+      "minimum": 0
+    },
+    "orig_bidding_zone_demand": {
+      "type": ["string", "null"],
+      "description": "Original bidding zone code for demand data (may differ from country field if data is aggregated)",
+      "examples": ["DE_AT_LU", "DE_LU"]
+    },
+    "price": {
+      "type": ["number", "null"],
+      "description": "Day-ahead market electricity price in EUR/MWh. Empty values indicate missing price data for early periods.",
+      "examples": [58.34, 96.8, 104.03, 142.64, 294.54, 357.77],
+      "note": "Price data may be missing for earlier dates in the dataset (2015-2018)"
+    },
+    "orig_bidding_zone_prices": {
+      "type": ["string", "null"],
+      "description": "Original bidding zone code for price data (may differ from country field if data is aggregated)",
+      "examples": ["DE_LU", "DE_AT_LU"]
+    },
+    "cap_biomass": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for biomass generation in MW",
+      "examples": [7273.72, 8033.63, 8659.54],
+      "minimum": 0
+    },
+    "cap_lignite": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for lignite generation in MW",
+      "examples": [21160.0, 21067.0, 18363.0],
+      "minimum": 0
+    },
+    "cap_coal_gas": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for coal gas generation in MW",
+      "examples": [0.0, 1257.0],
+      "minimum": 0
+    },
+    "cap_fossil_gas": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for fossil gas generation in MW",
+      "examples": [36308.2, 31793.06, 36327.0],
+      "minimum": 0
+    },
+    "cap_hard_coal": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for hard coal generation in MW",
+      "examples": [27361.0, 22458.4, 18411.0],
+      "minimum": 0
+    },
+    "cap_oil": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for oil generation in MW",
+      "examples": [4709.9, 4372.53, 4118.0],
+      "minimum": 0
+    },
+    "cap_oil_shale": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for oil shale generation in MW",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "cap_peat": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for peat generation in MW",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "cap_geothermal": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for geothermal generation in MW",
+      "examples": [34.9, 47.46, 54.0],
+      "minimum": 0
+    },
+    "cap_hydro_pumped": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for pumped hydro storage in MW",
+      "examples": [11670.1, 9421.5, 9449.0],
+      "minimum": 0
+    },
+    "cap_hydro_run_of_river": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for run-of-river hydro generation in MW",
+      "examples": [9556.32, 3994.71, 3752.8],
+      "minimum": 0
+    },
+    "cap_hydro_reservoir": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for reservoir hydro generation in MW",
+      "examples": [4493.9, 1308.5, 1392.0],
+      "minimum": 0
+    },
+    "cap_marine": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for marine/tidal generation in MW",
+      "examples": [0.0],
+      "minimum": 0
+    },
+    "cap_nuclear": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for nuclear generation in MW (reduced to 0.0 after Germany's nuclear phase-out)",
+      "examples": [12068.0, 8114.0, 0.0],
+      "minimum": 0
+    },
+    "cap_other": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for other generation types in MW",
+      "examples": [1242.8, 1557.77, 1630.0],
+      "minimum": 0
+    },
+    "cap_other_renewable": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for other renewable generation types in MW",
+      "examples": [480.36, 407.46, 356.45],
+      "minimum": 0
+    },
+    "cap_solar": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for solar PV generation in MW (increases over time)",
+      "examples": [37859.08, 48376.4, 77015.56],
+      "minimum": 0
+    },
+    "cap_waste": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for waste-to-energy generation in MW",
+      "examples": [1850.1, 1681.6, 1832.0],
+      "minimum": 0
+    },
+    "cap_wind_offshore": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for offshore wind generation in MW (increases over time)",
+      "examples": [993.0, 7503.69, 8456.0],
+      "minimum": 0
+    },
+    "cap_wind_onshore": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for onshore wind generation in MW",
+      "examples": [39941.9, 53338.15, 60048.62],
+      "minimum": 0
+    },
+    "orig_bidding_zone_capacity": {
+      "type": ["string", "null"],
+      "description": "Original bidding zone code for capacity data (may differ from country field if data is aggregated)",
+      "examples": ["DE_AT_LU", "DE_LU"]
+    },
+    "cap_energy_storage": {
+      "type": ["number", "null"],
+      "description": "Installed capacity for energy storage systems in MW (typically empty/null in current dataset)",
+      "examples": [null, ""],
+      "note": "This field is typically empty in the dataset, indicating energy storage capacity data is not consistently available"
+    }
+  },
+  "required": ["timestamp", "country"],
+  "additionalProperties": false,
+  "metadata": {
+    "temporal_coverage": {
+      "start": "2015-01-01",
+      "end": "2025-10-01",
+      "granularity": "1 hour"
+    },
+    "geographic_coverage": {
+      "primary_zone": "DE_LU (Germany-Luxembourg)",
+      "note": "Historical data may include DE_AT_LU (Germany-Austria-Luxembourg) before bidding zone split"
+    },
+    "units": {
+      "generation": "MW (megawatts)",
+      "demand": "MW (megawatts)",
+      "capacity": "MW (megawatts)",
+      "price": "EUR/MWh"
+    },
+    "data_sources": {
+      "primary": "ENTSO-E Transparency Platform",
+      "api": "entsoe-py library"
+    },
+    "key_observations": {
+      "nuclear_phaseout": "Germany completed nuclear phase-out by 2023, gen_nuclear and cap_nuclear are 0.0 in recent data",
+      "renewable_growth": "Solar and wind capacity show significant growth from 2015 to 2025",
+      "price_availability": "Price data may be incomplete for earlier years (2015-2018)",
+      "bidding_zone_changes": "Austria split from DE_AT_LU bidding zone, reflected in orig_bidding_zone_* fields",
+      "consumption_fields": "Most *_consumption fields are 0.0 except gen_hydro_pumped_consumption which tracks pumping energy use"
+    },
+    "usage_notes": {
+      "missing_values": "Null or empty values indicate missing/unavailable data for that time period",
+      "generation_vs_demand": "Total generation may differ from demand due to imports/exports between bidding zones",
+      "capacity_factors": "Compare gen_* to cap_* fields to calculate capacity factors for each technology",
+      "pumped_hydro": "gen_hydro_pumped represents electricity generated (turbining), gen_hydro_pumped_consumption represents electricity used for pumping"
+    }
+  }
+}

@@ -1,0 +1,95 @@
+Iter 12 - Stochastic causal dispatch final POC
+
+    Complexity:
+    - 10 folds x 38h x 5 greedy strategies.
+    - No XGBoost, no retraining.
+    - MIP skipped because current stochastic MIP only enforces first-hour non-anticipativity.
+
+    Best strategy:
+    - deterministic_primary: PnL capture=21.39%, total PnL=686.63 EUR.
+    - Delta vs locked baseline=-64.37 points.
+    - Delta vs v1 best=-69.37 points.
+
+    Overall:
+    shape: (5, 8)
+┌────────────┬────────────┬────────────┬───────────┬───────────┬───────────┬───────────┬───────────┐
+│ strategy   ┆ total_pnl_ ┆ total_orac ┆ pnl_captu ┆ delta_vs_ ┆ delta_vs_ ┆ mean_wape ┆ mean_bias │
+│ ---        ┆ eur        ┆ le_pnl_eur ┆ re        ┆ locked_ca ┆ v1_best_c ┆ ---       ┆ ---       │
+│ str        ┆ ---        ┆ ---        ┆ ---       ┆ pture     ┆ apture    ┆ f64       ┆ f64       │
+│            ┆ f64        ┆ f64        ┆ f64       ┆ ---       ┆ ---       ┆           ┆           │
+│            ┆            ┆            ┆           ┆ f64       ┆ f64       ┆           ┆           │
+╞════════════╪════════════╪════════════╪═══════════╪═══════════╪═══════════╪═══════════╪═══════════╡
+│ determinis ┆ 686.632444 ┆ 3210.39355 ┆ 21.387797 ┆ -64.37220 ┆ -69.37220 ┆ 59.531054 ┆ 28.585092 │
+│ tic_primar ┆            ┆ 6          ┆           ┆ 3         ┆ 3         ┆           ┆           │
+│ y          ┆            ┆            ┆           ┆           ┆           ┆           ┆           │
+│ scenario_q ┆ 273.842222 ┆ 3210.39355 ┆ 8.529865  ┆ -77.23013 ┆ -82.23013 ┆ 117.70202 ┆ 84.924158 │
+│ 90_aggress ┆            ┆ 6          ┆           ┆ 5         ┆ 5         ┆           ┆           │
+│ ive        ┆            ┆            ┆           ┆           ┆           ┆           ┆           │
+│ scenario_m ┆ 246.182667 ┆ 3210.39355 ┆ 7.668302  ┆ -78.09169 ┆ -83.09169 ┆ 61.478916 ┆ 28.161812 │
+│ ean        ┆            ┆ 6          ┆           ┆ 8         ┆ 8         ┆           ┆           │
+│ quantile_f ┆ 238.02     ┆ 3210.39355 ┆ 7.414044  ┆ -78.34595 ┆ -83.34595 ┆ 63.014702 ┆ 23.489421 │
+│ iltered_q1 ┆            ┆ 6          ┆           ┆ 6         ┆ 6         ┆           ┆           │
+│ 0_q90      ┆            ┆            ┆           ┆           ┆           ┆           ┆           │
+│ scenario_q ┆ 140.709556 ┆ 3210.39355 ┆ 4.382938  ┆ -81.37706 ┆ -86.37706 ┆ 63.014702 ┆ 23.489421 │
+│ 50         ┆            ┆ 6          ┆           ┆ 2         ┆ 2         ┆           ┆           │
+└────────────┴────────────┴────────────┴───────────┴───────────┴───────────┴───────────┴───────────┘
+
+    Fold metrics:
+    shape: (50, 10)
+┌────────────┬──────┬────────────┬────────────┬───┬────────────┬───────────┬───────────┬───────────┐
+│ strategy   ┆ fold ┆ test_times ┆ wape       ┆ … ┆ rmse       ┆ pnl_eur   ┆ oracle_pn ┆ pnl_captu │
+│ ---        ┆ ---  ┆ tamp       ┆ ---        ┆   ┆ ---        ┆ ---       ┆ l_eur     ┆ re        │
+│ str        ┆ i64  ┆ ---        ┆ f64        ┆   ┆ f64        ┆ f64       ┆ ---       ┆ ---       │
+│            ┆      ┆ datetime[μ ┆            ┆   ┆            ┆           ┆ f64       ┆ f64       │
+│            ┆      ┆ s, UTC]    ┆            ┆   ┆            ┆           ┆           ┆           │
+╞════════════╪══════╪════════════╪════════════╪═══╪════════════╪═══════════╪═══════════╪═══════════╡
+│ determinis ┆ 1    ┆ 2025-04-10 ┆ 91.220255  ┆ … ┆ 77.509441  ┆ 0.0       ┆ 275.14466 ┆ 0.0       │
+│ tic_primar ┆      ┆ 10:00:00   ┆            ┆   ┆            ┆           ┆ 7         ┆           │
+│ y          ┆      ┆ UTC        ┆            ┆   ┆            ┆           ┆           ┆           │
+│ scenario_q ┆ 1    ┆ 2025-04-10 ┆ 91.543956  ┆ … ┆ 77.29268   ┆ 75.413333 ┆ 275.14466 ┆ 27.408612 │
+│ 50         ┆      ┆ 10:00:00   ┆            ┆   ┆            ┆           ┆ 7         ┆           │
+│            ┆      ┆ UTC        ┆            ┆   ┆            ┆           ┆           ┆           │
+│ scenario_m ┆ 1    ┆ 2025-04-10 ┆ 90.518441  ┆ … ┆ 77.925574  ┆ -54.71166 ┆ 275.14466 ┆ -19.88469 │
+│ ean        ┆      ┆ 10:00:00   ┆            ┆   ┆            ┆ 7         ┆ 7         ┆ 1         │
+│            ┆      ┆ UTC        ┆            ┆   ┆            ┆           ┆           ┆           │
+│ scenario_q ┆ 1    ┆ 2025-04-10 ┆ 158.025404 ┆ … ┆ 120.550372 ┆ -30.8     ┆ 275.14466 ┆ -11.19411 │
+│ 90_aggress ┆      ┆ 10:00:00   ┆            ┆   ┆            ┆           ┆ 7         ┆ 1         │
+│ ive        ┆      ┆ UTC        ┆            ┆   ┆            ┆           ┆           ┆           │
+│ quantile_f ┆ 1    ┆ 2025-04-10 ┆ 91.543956  ┆ … ┆ 77.29268   ┆ -50.09444 ┆ 275.14466 ┆ -18.20658 │
+│ iltered_q1 ┆      ┆ 10:00:00   ┆            ┆   ┆            ┆ 4         ┆ 7         ┆ 4         │
+│ 0_q90      ┆      ┆ UTC        ┆            ┆   ┆            ┆           ┆           ┆           │
+│ …          ┆ …    ┆ …          ┆ …          ┆ … ┆ …          ┆ …         ┆ …         ┆ …         │
+│ determinis ┆ 10   ┆ 2025-09-28 ┆ 31.851679  ┆ … ┆ 60.576927  ┆ 75.927222 ┆ 613.15477 ┆ 12.383043 │
+│ tic_primar ┆      ┆ 10:00:00   ┆            ┆   ┆            ┆           ┆ 8         ┆           │
+│ y          ┆      ┆ UTC        ┆            ┆   ┆            ┆           ┆           ┆           │
+│ scenario_q ┆ 10   ┆ 2025-09-28 ┆ 37.725042  ┆ … ┆ 67.030952  ┆ 211.98388 ┆ 613.15477 ┆ 34.572655 │
+│ 50         ┆      ┆ 10:00:00   ┆            ┆   ┆            ┆ 9         ┆ 8         ┆           │
+│            ┆      ┆ UTC        ┆            ┆   ┆            ┆           ┆           ┆           │
+│ scenario_m ┆ 10   ┆ 2025-09-28 ┆ 32.226291  ┆ … ┆ 62.415682  ┆ 126.87644 ┆ 613.15477 ┆ 20.692401 │
+│ ean        ┆      ┆ 10:00:00   ┆            ┆   ┆            ┆ 4         ┆ 8         ┆           │
+│            ┆      ┆ UTC        ┆            ┆   ┆            ┆           ┆           ┆           │
+│ scenario_q ┆ 10   ┆ 2025-09-28 ┆ 64.075176  ┆ … ┆ 86.844914  ┆ 94.653556 ┆ 613.15477 ┆ 15.437139 │
+│ 90_aggress ┆      ┆ 10:00:00   ┆            ┆   ┆            ┆           ┆ 8         ┆           │
+│ ive        ┆      ┆ UTC        ┆            ┆   ┆            ┆           ┆           ┆           │
+│ quantile_f ┆ 10   ┆ 2025-09-28 ┆ 37.725042  ┆ … ┆ 67.030952  ┆ 176.90244 ┆ 613.15477 ┆ 28.851189 │
+│ iltered_q1 ┆      ┆ 10:00:00   ┆            ┆   ┆            ┆ 4         ┆ 8         ┆           │
+│ 0_q90      ┆      ┆ UTC        ┆            ┆   ┆            ┆           ┆           ┆           │
+└────────────┴──────┴────────────┴────────────┴───┴────────────┴───────────┴───────────┴───────────┘
+
+    Final conclusion:
+    - Stochastic greedy dispatch improves over the deterministic causal point pipeline if its capture is higher,
+      but the causal stack remains far below the locked direct-price baseline.
+    - Main blockers: price synthesis error, wind/solar forecast error, and undercovered true spike hours.
+    - Continue future work only if the next workstream targets those blockers directly.
+
+    Future ideas:
+    - Calibrate import/export and cross-border residual supply as an explicit stack layer.
+    - Add weather/NWP features for wind and solar.
+    - Replace stepwise stack with probabilistic residual-demand-to-price curve.
+    - Make scarcity spike model event-conditioned, not random premium.
+    - Implement full-horizon non-anticipative stochastic MIP before trusting stochastic dispatch PnL.
+
+    Plots saved:
+    - plots/plot_strategy_pnl_capture_and_cumulative.png
+- plots/plot_dispatch_price_inputs_fold10.png
+- plots/plot_per_fold_capture.png

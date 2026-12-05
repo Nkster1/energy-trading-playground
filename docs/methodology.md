@@ -67,10 +67,18 @@ $$
 **Flow balance** (energy conservation with efficiency losses):
 
 $$
-e_{s,b,h+1} = e_{s,b,h} + \eta^+_b \, u_{s,b,h} - \frac{v_{s,b,h}}{\eta^-_b} \qquad \forall\, s, b,\, h < H-1
+e_{s,b,h+1} = e_{s,b,h} + \eta^+_b \, u_{s,b,h} - \frac{v_{s,b,h}}{\eta^-_b} \qquad \forall\, s, b,\, h \in \{0, \dots, H-1\}
 $$
 
-Energy stored equals energy drawn times charge efficiency; energy removed from SOC exceeds energy delivered to the grid by $1/\eta^-$.
+Energy stored equals energy drawn times charge efficiency; energy removed from SOC exceeds energy delivered to the grid by $1/\eta^-$. The balance runs over every hour including the last, so $e_{s,b,H}$ is the state after the horizon. Without the last-hour balance the final hour's discharge is free energy.
+
+**Terminal SOC** (default `energy_neutral=True`):
+
+$$
+e_{s,b,H} \geq E_{0,b} \qquad \forall\, s, b
+$$
+
+Without it the optimizer sells whatever the battery holds at the start and books it as profit.
 
 **SOC bounds:**
 
@@ -130,29 +138,23 @@ $$
 
 Hours within each set are sorted by predicted price (ascending for $\mathcal{C}$, descending for $\mathcal{D}$) so the cheapest charge opportunities and most expensive discharge opportunities are exercised first.
 
-**Step 2 — simulate charging.** For each $h \in \mathcal{C}$ in priority order, the energy drawn from the grid is:
+Only the first $\lceil \tau H \rceil$ hours of each set are kept. Hours in both sets are dropped, and so are charge hours after the last discharge hour, since that energy could not be sold within the window.
+
+**Step 2 — simulate in time order.** Starting from $e_0 = E_{\min}$, walk through $h = 0, \dots, H-1$. In a charge hour the energy drawn from the grid is
 
 $$
-\Delta u_h = \min\!\left(\bar{P}^+,\; \frac{E - e_h}{\eta^{\text{rt}}}\right)
+\Delta u_h = \min\!\left(\bar{P}^+,\; \frac{E_{\max} - e_h}{\eta^+}\right), \qquad e_{h+1} = e_h + \eta^+ \Delta u_h, \qquad \text{cost}_h = \Delta u_h \, p^*_h
 $$
 
-The SOC update and cost are:
+In a discharge hour the energy taken from storage is
 
 $$
-e_{h+1} = e_h + \Delta u_h \cdot \eta^{\text{rt}}, \qquad \text{cost}_h = \Delta u_h \cdot p^*_h
+\Delta s_h = \min\!\left(\frac{\bar{P}^-}{\eta^-},\; e_h - E_{\min}\right), \qquad e_{h+1} = e_h - \Delta s_h, \qquad \text{revenue}_h = \eta^- \Delta s_h \, p^*_h
 $$
 
-**Step 3 — simulate discharging.** For each $h \in \mathcal{D}$ in priority order:
+Energy can only be sold after it has been bought, and each leg loses its own efficiency once. (Before 2026-12-05 the simulator ran all charge hours before all discharge hours regardless of time and applied $\eta^{\text{rt}}$ on both legs.)
 
-$$
-\Delta v_h = \min\!\left(\bar{P}^-,\; e_h\right)
-$$
-
-$$
-e_{h+1} = e_h - \Delta v_h, \qquad \text{revenue}_h = \Delta v_h \cdot \eta^{\text{rt}} \cdot p^*_h
-$$
-
-**Step 4 — net PnL:**
+**Step 3 — net PnL:**
 
 $$
 \Pi^{\text{greedy}} = \sum_{h \in \mathcal{D}} \text{revenue}_h - \sum_{h \in \mathcal{C}} \text{cost}_h
@@ -165,7 +167,7 @@ $$
 | Dispatch rule | Threshold on $\hat{p}$ rank | Global MILP on $\hat{p}$ |
 | Physical constraints | SOC bounds, power limits, RTE | Full constraint set including mutual exclusion |
 | Compute | $O(H \log H)$ | MILP, $O(H \cdot B \cdot S)$ variables |
-| Use case | Fast model comparison during development | Realistic economic evaluation |
+| Use case | Quick diagnostic only: on the benchmark it captures about 54% of oracle PnL against about 89% for the MILP with the same forecast | Primary metric (`docs/benchmark.md`) |
 
 Both metrics share the key property that **forecast accuracy (MAE, WAPE) is a poor proxy**. What matters is the **rank correlation** between $\hat{p}$ and $p^*$ — specifically whether the model correctly identifies which hours are in the top and bottom $\tau$ fraction. A model with low MAE that confuses morning peaks with mid-day troughs will earn negative PnL despite good pointwise accuracy.
 
@@ -235,11 +237,17 @@ $$
 \max \quad \mathbb{E}[\Pi] - \lambda \cdot \text{CVaR}_\alpha(-\Pi), \qquad \lambda \in [0, 1],\; \alpha \in (0, 1)
 $$
 
-breaks the mean-price equivalence because it penalises bad-tail scenarios more than good-tail scenarios. For $\lambda > 0$, the optimizer accepts a lower mean PnL in exchange for a better worst-case outcome. For $\lambda = 0$ the formula reduces to the deterministic mean-price case (correctness check).
+breaks the mean-price equivalence because it penalises bad-tail scenarios more than good-tail scenarios. As a linear program, with PnL $\Pi_s$ in scenario $s$:
+
+$$
+\max \; \frac{1}{S}\sum_s \Pi_s + \lambda \Bigl(\zeta - \frac{1}{(1-\alpha) S} \sum_s \phi_s\Bigr), \qquad \phi_s \geq \zeta - \Pi_s, \quad \phi_s \geq 0
+$$
+
+where $\zeta$ is the value-at-risk of PnL. The bracket is the mean PnL of the worst $(1-\alpha)$ share of scenarios. Before 2026-12-05 the code subtracted $\lambda\zeta$ instead of adding it, which left $\zeta$ unbounded and produced a do-nothing schedule for every $\lambda > 0$. For $\lambda > 0$, the optimizer accepts a lower mean PnL in exchange for a better worst-case outcome. For $\lambda = 0$ the formula reduces to the deterministic mean-price case (correctness check).
 
 **When CVaR adds practical value:** (a) the price distribution has fat tails (spike-driven markets do); (b) the scenario distribution is well-calibrated to the true price distribution; (c) the penalty parameter $\lambda$ is tuned to the operator's risk tolerance.
 
-**Planned ablation:** $\lambda \in \{0.1, 0.2\}$ vs deterministic MIP, $\alpha = 0.9$, same 10-fold walk-forward protocol. Stop condition: if CVaR improvement < 2 pp PnL capture vs deterministic, omit from the final evaluation.
+**Status:** the earlier CVaR ablation ran on the broken optimizer and is void. The ablation $\lambda \in \{0.1, 0.5, 2\}$, $\alpha = 0.9$, against deterministic dispatch has not yet been run on the day-ahead benchmark.
 
 ### 5.3 Scenario structure for the merit-order stack
 

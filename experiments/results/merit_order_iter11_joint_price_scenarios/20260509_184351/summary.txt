@@ -1,0 +1,40 @@
+Iter 11 - Joint price scenario synthesis
+
+    Complexity:
+    - 10 folds x 38h x 20 joint scenarios.
+    - No XGBoost, no retraining, no MIP.
+    - Block residual bootstrap preserves component co-movement.
+    - Scarcity states receive sampled upside price-tail premia.
+
+    Coverage:
+    shape: (3, 7)
+┌──────────┬──────────┬────────────────┬────────────┬────────────┬───────────┬───────────┐
+│ quantile ┆ coverage ┆ coverage_error ┆ wape       ┆ bias       ┆ mae       ┆ rmse      │
+│ ---      ┆ ---      ┆ ---            ┆ ---        ┆ ---        ┆ ---       ┆ ---       │
+│ f64      ┆ f64      ┆ f64            ┆ f64        ┆ f64        ┆ f64       ┆ f64       │
+╞══════════╪══════════╪════════════════╪════════════╪════════════╪═══════════╪═══════════╡
+│ 0.1      ┆ 0.307895 ┆ 0.207895       ┆ 60.417969  ┆ -28.416526 ┆ 50.978711 ┆ 65.696719 │
+│ 0.5      ┆ 0.626316 ┆ 0.126316       ┆ 57.75064   ┆ 23.489421  ┆ 48.728105 ┆ 63.642948 │
+│ 0.9      ┆ 0.931579 ┆ 0.031579       ┆ 107.981871 ┆ 84.924158  ┆ 91.111579 ┆ 106.54353 │
+└──────────┴──────────┴────────────────┴────────────┴────────────┴───────────┴───────────┘
+
+    Spike diagnostics:
+    shape: (1, 6)
+┌─────────────────────────┬───────────┬─────┬──────────────┬───────────────┬───────────┐
+│ segment                 ┆ threshold ┆ n   ┆ q90_coverage ┆ q90_mean_bias ┆ q90_wape  │
+│ ---                     ┆ ---       ┆ --- ┆ ---          ┆ ---           ┆ ---       │
+│ str                     ┆ f64       ┆ i64 ┆ f64          ┆ f64           ┆ f64       │
+╞═════════════════════════╪═══════════╪═════╪══════════════╪═══════════════╪═══════════╡
+│ top_decile_actual_price ┆ 130.525   ┆ 38  ┆ 0.605263     ┆ 12.030526     ┆ 36.272748 │
+└─────────────────────────┴───────────┴─────┴──────────────┴───────────────┴───────────┘
+
+    Interpretation:
+    - Price q90 coverage is the key metric for shortage spikes.
+    - This is a POC scenario generator for iter 12 dispatch, not final calibrated probabilistic forecasting.
+    - If q90 still undercovers spike hours, iter 12 should treat this as residual risk.
+
+    Plots saved:
+    - plots/plot_price_scenario_fan_fold10.png
+- plots/plot_price_coverage_and_q90_scatter.png
+- plots/plot_layer_distribution_and_tail_premium.png
+- plots/plot_scenario_price_vs_residual_demand.png

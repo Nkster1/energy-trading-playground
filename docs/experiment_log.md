@@ -1,4 +1,9 @@
-# Experimentation Log: Battery Energy Arbitrage
+# Experiment log, May 2026
+
+Every PnL and capture figure in this log came from the old evaluation, which had three dispatch
+bugs and a 38-hour fold design (see the 2026-12-05 entry in `autoresearch/RESEARCH_LOG.md`). Read
+it as a record of what was tried. Current results are in [benchmark.md](benchmark.md) and the
+status of each direction is in [findings.md](findings.md).
 
 A battery earns money by buying cheap electricity and selling it dear. The better the forecast of when prices will be high and low, the better the dispatch decisions — and the more money the battery makes. This log traces the research directions taken to improve that forecast and that dispatch, from the initial failure of XGBoost through to a causal merit-order model grounded in physics.
 
@@ -16,7 +21,7 @@ A battery earns money by buying cheap electricity and selling it dear. The bette
 
 The perfect-forecast upper bound is **3,210.39 EUR/fold**; the locked baseline is **2,764.56 EUR/fold** (85.76%).
 
-![Model comparison across ablation variants](docs/backtest_sep_29/model_metric_comparison.png)
+![Model comparison across ablation variants](figures/backtest_sep_29/model_metric_comparison.png)
 
 ---
 
@@ -56,7 +61,7 @@ With these fixes, the loss-function ablation showed:
 
 L1 loss (XGB-mad) makes compression *worse* — robustness to outliers is the opposite of what this task needs. Price spikes are the signal, not noise. The combined variant (quantile τ=0.80 + tail upweighting α=3) is the best at 6,807 EUR.
 
-![Cumulative PnL across ablation variants](docs/backtest_sep_29/cumulative_pnl.png)
+![Cumulative PnL across ablation variants](figures/backtest_sep_29/cumulative_pnl.png)
 
 ---
 
@@ -88,7 +93,7 @@ Two dispatch strategies were compared on the same XGBoost forecast:
 
 **Stochastic scenarios didn't help — in the greedy strategy.** Generating multiple quantile price scenarios and feeding them to a greedy heuristic underperformed the deterministic MIP. A proper non-anticipative stochastic MIP is needed to exploit scenario diversity. This was proven formally: for linear PnL objectives, full non-anticipativity (where all scenarios share the same first-stage decisions) is *exactly equivalent* to solving on the mean price. Scenario diversity only adds value when combined with a CVaR (tail-risk) objective.
 
-![MIP vs greedy dispatch comparison](docs/experiments/uncertainty_modelling_iter4.png)
+![MIP vs greedy dispatch comparison](figures/experiments/uncertainty_modelling_iter4.png)
 
 ---
 
@@ -124,15 +129,15 @@ The appeal is explainability and extensibility: if you understand the mechanism,
 
 The end-to-end result of 21.39% PnL capture falls far below the 85.76% locked baseline. Two bottlenecks compound: (1) renewable forecast error propagates into residual demand error; (2) price synthesis has a floor even with perfect inputs. The causal pipeline's value is explainability and extensibility, not raw performance — this motivated the next direction.
 
-![Supply stack price scatter — 27.49% WAPE even with perfect residual demand](docs/experiments/merit_order_iter08_price_scatter.png)
+![Supply stack price scatter — 27.49% WAPE even with perfect residual demand](figures/experiments/merit_order_iter08_price_scatter.png)
 
-![Quarterly marginal cost curves from the empirical supply stack](docs/experiments/merit_order_iter08_quarterly_costs.png)
+![Quarterly marginal cost curves from the empirical supply stack](figures/experiments/merit_order_iter08_quarterly_costs.png)
 
-![End-to-end causal pipeline — 21.39% PnL capture](docs/experiments/merit_order_iter09_pnl_capture.png)
+![End-to-end causal pipeline — 21.39% PnL capture](figures/experiments/merit_order_iter09_pnl_capture.png)
 
-![Price trace: model vs actual for median fold](docs/experiments/merit_order_iter09_price_trace.png)
+![Price trace: model vs actual for median fold](figures/experiments/merit_order_iter09_price_trace.png)
 
-![Stochastic dispatch strategy comparison across folds](docs/experiments/merit_order_iter12_strategy_pnl.png)
+![Stochastic dispatch strategy comparison across folds](figures/experiments/merit_order_iter12_strategy_pnl.png)
 
 ---
 
@@ -159,9 +164,9 @@ Solar forecast results:
 
 The cloud cover × hour-of-day interaction is nonlinear (RF captures it via splits; Ridge needs explicit interaction terms). Both NWP models beat the 5 pp improvement threshold on every fold.
 
-![Wind offshore capacity vs generation — 59.7% of hours have gen > reported cap](docs/experiments/nwp_wind_cap_offshore.png)
+![Wind offshore capacity vs generation — 59.7% of hours have gen > reported cap](figures/experiments/nwp_wind_cap_offshore.png)
 
-![Wind onshore capacity audit — 32.2% clip fraction, median ratio 0.65](docs/experiments/nwp_wind_cap_onshore.png)
+![Wind onshore capacity audit — 32.2% clip fraction, median ratio 0.65](figures/experiments/nwp_wind_cap_onshore.png)
 
 ### Fix 2: residual-demand curve replaces supply stack
 
@@ -169,9 +174,9 @@ Instead of a physics-based supply stack (which requires accurate marginal cost d
 
 The **QuarterConditionedResidualPriceCurve** achieves **26.0% WAPE** — matching the supply stack's 27.49% at a fraction of the complexity, with no marginal-cost data required.
 
-![Residual demand vs price scatter with fitted median and p80 curves](docs/experiments/residual_price_curve_scatter.png)
+![Residual demand vs price scatter with fitted median and p80 curves](figures/experiments/residual_price_curve_scatter.png)
 
-![PnL comparison: residual-demand curve vs supply stack](docs/experiments/residual_price_curve_pnl.png)
+![PnL comparison: residual-demand curve vs supply stack](figures/experiments/residual_price_curve_pnl.png)
 
 ### Fix 3: CVaR dispatch (designed, not yet fully evaluated)
 

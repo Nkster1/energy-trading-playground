@@ -1,24 +1,38 @@
-# python 
-
+# Python
 .hatch/
 .ruff_cache/
+.pytest_cache/
+.ipynb_checkpoints/
 *.pyc
 *.whl
-__pychache__
 __pycache__/
+**.venv
+**cvenv
+**venv
+.DS_Store
 
-# local secrets
+# Local secrets
 .env
 .env.*
 !.env.example
 
-
+# Data and generated outputs. Market data is fetched from ENTSO-E (see examples/fetch_entsoe_raw_data.py)
+# and lives under data/; only small hand-written assumption tables are committed.
+data/*
+!data/assumptions/
 *.csv
 *.parquet
 *.png
+!data/assumptions/*.csv
 !docs/**/*.png
-data/walk_forward_backtest/
+!docs/*.csv
 
-**.venv
-**cvenv
-**venv
+# Autoresearch run state (prompts, directions and the research log are committed)
+autoresearch/logs/
+autoresearch/agent_runs/
+autoresearch/night_logs/
+autoresearch/night_tmp/
+autoresearch/night_queue/
+
+# Reports from the pre-2026-12 evaluation, kept locally only
+experiments/reports/

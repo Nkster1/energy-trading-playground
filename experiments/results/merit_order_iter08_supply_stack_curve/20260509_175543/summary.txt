@@ -1,0 +1,80 @@
+Iter 8 - Empirical supply stack and deterministic price synthesis
+
+    Protocol:
+    - Data window: post-2019 DE_LU hourly data.
+    - Inputs: actual low-cost generation, actual demand, and actual dispatchable capacities.
+    - Calibration: quarterly median observed price by assigned marginal layer, with monotonic
+      layer costs and global/literature fallback for sparse layers.
+    - Nuclear is included as actual low-cost supply before the 2023-04-15 exit so the historical
+      validation is not artificially short supply.
+
+    Overall metrics:
+    - Post-2019 all: WAPE=29.94%, MAE=28.64, RMSE=46.84,
+      bias=9.28 EUR/MWh, n=59136
+    - Post-nuclear-exit: WAPE=28.02%, MAE=23.96,
+      RMSE=35.72, bias=10.85 EUR/MWh,
+      n=21599
+
+    Interpretation:
+    - This is the price-synthesis error floor with perfect physical inputs, not the end-to-end
+      forecast result.
+    - Residuals remain large because a stepwise plant stack cannot represent fuel-price drift,
+      negative bidding, imports/exports, pumped-storage arbitrage, scarcity premia, or within-plant
+      bid heterogeneity.
+    - Iter 9 should only proceed end-to-end after keeping these residual diagnostics visible.
+
+    Cost-source counts:
+    shape: (2, 2)
+┌────────────────┬─────┐
+│ source         ┆ n   │
+│ ---            ┆ --- │
+│ str            ┆ u32 │
+╞════════════════╪═════╡
+│ global_median  ┆ 58  │
+│ quarter_median ┆ 212 │
+└────────────────┴─────┘
+
+    Marginal-layer metrics:
+    shape: (10, 4)
+┌─────────────────────┬───────┬───────────┬───────────┐
+│ segment             ┆ n     ┆ wape      ┆ bias      │
+│ ---                 ┆ ---   ┆ ---       ┆ ---       │
+│ str                 ┆ i64   ┆ f64       ┆ f64       │
+╞═════════════════════╪═══════╪═══════════╪═══════════╡
+│ gen_fossil_gas      ┆ 20863 ┆ 18.827271 ┆ -2.204593 │
+│ scarcity            ┆ 14676 ┆ 41.376062 ┆ 38.282495 │
+│ gen_hard_coal       ┆ 9932  ┆ 24.598391 ┆ -1.485901 │
+│ gen_lignite         ┆ 5921  ┆ 38.387388 ┆ 0.294962  │
+│ gen_oil             ┆ 2378  ┆ 28.053015 ┆ 13.163331 │
+│ renewables_surplus  ┆ 2368  ┆ 93.963547 ┆ 3.466128  │
+│ gen_hydro_pumped    ┆ 1364  ┆ 77.161058 ┆ -2.765806 │
+│ gen_other           ┆ 936   ┆ 27.600663 ┆ 10.980256 │
+│ gen_coal_gas        ┆ 532   ┆ 16.497862 ┆ 1.462989  │
+│ gen_hydro_reservoir ┆ 166   ┆ 90.96188  ┆ -3.384217 │
+└─────────────────────┴───────┴───────────┴───────────┘
+
+    Worst quarters by WAPE:
+    shape: (8, 4)
+┌─────────┬──────┬────────────┬───────────┐
+│ segment ┆ n    ┆ wape       ┆ bias      │
+│ ---     ┆ ---  ┆ ---        ┆ ---       │
+│ str     ┆ i64  ┆ f64        ┆ f64       │
+╞═════════╪══════╪════════════╪═══════════╡
+│ 2020Q2  ┆ 2184 ┆ 148.540265 ┆ 29.485755 │
+│ 2020Q1  ┆ 2184 ┆ 79.469642  ┆ 16.922118 │
+│ 2019Q3  ┆ 2208 ┆ 74.224996  ┆ 24.639282 │
+│ 2020Q3  ┆ 2208 ┆ 69.511926  ┆ 20.78589  │
+│ 2019Q2  ┆ 2184 ┆ 63.079164  ┆ 19.433017 │
+│ 2021Q1  ┆ 2160 ┆ 53.825426  ┆ 22.625421 │
+│ 2019Q4  ┆ 2208 ┆ 45.656835  ┆ 12.836859 │
+│ 2020Q4  ┆ 2208 ┆ 39.163984  ┆ 10.249681 │
+└─────────┴──────┴────────────┴───────────┘
+
+    Plots saved:
+    - plots/plot_price_trace_last_21d.png
+- plots/plot_price_scatter.png
+- plots/plot_monthly_wape.png
+- plots/plot_residual_by_hour.png
+- plots/plot_marginal_layer_distribution.png
+- plots/plot_quarterly_marginal_costs.png
+- plots/plot_residual_vs_residual_demand.png

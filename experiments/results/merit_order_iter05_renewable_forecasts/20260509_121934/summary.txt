@@ -1,0 +1,29 @@
+Iter 5 — Remaining Renewables Utilisation-Rate Forecast (RidgeForecaster)
+===========================================================================
+Data: DE_LU post-2019  |  Horizon: 38h  |  Folds: 10  |  Forecast hour: 10:00 UTC
+Test frequency: every 19 days
+
+WAPE SUMMARY
+----------------------------------------
+  Wind Onshore           mean=69.18% ± 44.81%  bias=-0.0387
+    Per-fold: 42.5%, 156.3%, 54.0%, 34.3%, 43.7%, 39.3%, 39.1%, 43.1%, 152.0%, 87.6%
+
+  Wind Offshore          mean=60.45% ± 40.22%  bias=+0.0781
+    Per-fold: 22.6%, 166.3%, 61.8%, 50.4%, 75.3%, 64.4%, 31.8%, 28.9%, 26.8%, 76.2%
+
+  Hydro RoR              mean=0.87% ± 0.04%  bias=+0.0087
+    Per-fold: 0.8%, 0.8%, 0.9%, 0.9%, 0.9%, 0.9%, 0.9%, 0.9%, 0.9%, 0.8%
+
+  Small Renewables       mean=0.98% ± 0.03%  bias=+0.0098
+    Per-fold: 0.9%, 0.9%, 1.0%, 1.0%, 1.0%, 1.0%, 1.0%, 1.0%, 1.0%, 1.0%
+
+BIAS-BY-HOUR ANALYSIS
+----------------------------------------
+  See plot_bias_by_hour_{target}.png for each target.
+  Systematic positive bias → model over-forecasts that hour.
+  Systematic negative bias → model under-forecasts that hour.
+
+RESIDUAL NON-LINEARITY ASSESSMENT
+----------------------------------------
+  Targets with high WAPE or large hourly bias variability are
+  candidates for RF upgrade in iter 7.

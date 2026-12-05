@@ -1,0 +1,28 @@
+Iter 3 — Generation Profile Statistics
+Timestamp: 20260509_115749
+Output dir: experiments/results/merit_order_iter03_profiles/20260509_115749
+
+Data: 59,159 rows post-2019 DE_LU
+Plants analysed: 9
+Profile rows (combined): 34,398
+
+Spread trends (IQR trend per year in MW):
+  gen_solar: +6210.8 MW/year
+  gen_wind_onshore: +784.1 MW/year
+  gen_wind_offshore: +72.3 MW/year
+  gen_fossil_gas: +441.1 MW/year
+
+Intraday peak hours (mean generation):
+  gen_solar: peak at hour 11:00 UTC (79,895 MW mean)
+  gen_wind_onshore: peak at hour 20:00 UTC (51,044 MW mean)
+  gen_wind_offshore: peak at hour 19:00 UTC (11,889 MW mean)
+  gen_fossil_gas: peak at hour 17:00 UTC (30,744 MW mean)
+
+Feature recommendations for Ridge forecaster (iter 4 — solar):
+  1. sin/cos hour-of-day (strong solar cycle)
+  2. sin/cos day-of-year (seasonal arch)
+  3. lag-24h utilisation rate (weather regime persistence)
+  4. lag-168h utilisation rate (weekly cycle)
+  5. rolling-7d mean utilisation rate (compressed recent level)
+
+All outputs written successfully.

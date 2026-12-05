@@ -11,8 +11,11 @@ Requirements:
 """
 
 import logging
+import os
 from pathlib import Path
+
 from energy_trading.data.entsoe_api.entsoe_raw_data_manager import EntsoeRawDataManager
+from energy_trading.utils.env import load_local_env
 
 # Configure logging to see progress
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -21,16 +24,16 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(level
 # CONFIGURATION - Modify these constants to customize the data fetch
 # ============================================================================
 
-# ENTSO-E API Configuration
-# Get from https://transparency.entsoe.eu/
-API_KEY = "9e4ea0df-eeea-4117-8227-31afae071a23"
+# ENTSO-E API Configuration.
+# Get a key from https://transparency.entsoe.eu/ and expose it locally as ENTSOE_API_KEY.
+API_KEY_ENV_VAR = "ENTSOE_API_KEY"
 # Geographic Scope
 PRIMARY_COUNTRY = "DE_LU"  # Germany-Luxembourg bidding zone
 NEIGHBOR_COUNTRIES = ["FR", "NL", "AT", "BE", "DK", "PL", "CZ", "CH"]
 
 # Temporal Scope
-START_DATE = "20150101"  # January 1, 2023
-END_DATE = "20251001"  # January 31, 2023
+START_DATE = "20150101"
+END_DATE = "20251001"
 
 # Data Settings
 TARGET_GRANULARITY = "H"  # Hourly frequency ('15T' for 15-minute, 'D' for daily)
@@ -42,7 +45,12 @@ TIMEZONE = "Europe/Berlin"
 
 def main():
     # Initialize the manager
-    manager = EntsoeRawDataManager(api_key=API_KEY, cache_dir=CACHE_DIR, timezone=TIMEZONE)
+    load_local_env()
+    api_key = os.environ.get(API_KEY_ENV_VAR)
+    if not api_key:
+        raise RuntimeError(f"Set {API_KEY_ENV_VAR} in your environment before fetching ENTSO-E data.")
+
+    manager = EntsoeRawDataManager(api_key=api_key, cache_dir=CACHE_DIR, timezone=TIMEZONE)
 
     merged_data = manager.fetch_and_merge(
         domains=["generation", "demand", "prices", "capacity"],
@@ -55,8 +63,10 @@ def main():
         use_cache=True,
     )
 
-    output_file = f"{PRIMARY_COUNTRY}_market_data_{START_DATE}_{END_DATE}.parquet"
-    output_file_csv = f"{PRIMARY_COUNTRY}_market_data_{START_DATE}_{END_DATE}.csv"
+    output_dir = Path("data/market")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_file = output_dir / f"{PRIMARY_COUNTRY}_market_data_{START_DATE}_{END_DATE}.parquet"
+    output_file_csv = output_dir / f"{PRIMARY_COUNTRY}_market_data_{START_DATE}_{END_DATE}.csv"
 
     merged_data.to_parquet(output_file, compression="gzip")
     merged_data.to_csv(output_file_csv)

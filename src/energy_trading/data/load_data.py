@@ -5,8 +5,8 @@ from pathlib import Path
 import pandas as pd
 
 
-DEFAULT_MARKET_DATA_PARQUET = "DE_LU_market_data_20150101_20251001.parquet"
-DEFAULT_MARKET_DATA_CSV = "DE_LU_market_data_20150101_20251001.csv"
+DEFAULT_MARKET_DATA_PARQUET = "data/market/DE_LU_market_data_20150101_20251001.parquet"
+DEFAULT_MARKET_DATA_CSV = "data/market/DE_LU_market_data_20150101_20251001.csv"
 
 
 def load_price_data(path: str | Path | None = None) -> pd.DataFrame:
@@ -52,5 +52,5 @@ def _default_data_path() -> Path:
         return csv_path
 
     raise FileNotFoundError(
-        f"Could not find {DEFAULT_MARKET_DATA_PARQUET} or {DEFAULT_MARKET_DATA_CSV} in the repository root."
+        f"Could not find {DEFAULT_MARKET_DATA_PARQUET} or {DEFAULT_MARKET_DATA_CSV} under data/market/."
     )

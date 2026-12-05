@@ -1,0 +1,48 @@
+NWP Pipeline Iter 03 — Wind NWP forecast + 3-fold causal pipeline PnL
+
+Date: 2026-05-10T10:22:03.884010+00:00
+Results dir: experiments/results/nwp_iter03_wind_nwp_forecast/20260510_101204
+
+=== Wind Onshore (gen_wind_onshore absolute MW, 10 folds) ===
+RF (base):  WAPE = 93.99% +/- 86.91%
+RF (NWP):   WAPE = 70.43% +/- 42.22%
+NWP uplift: +23.56 pp
+
+Per-fold WAPE RF(base): ['262.2', '26.8', '41.1', '47.7', '92.1']
+Per-fold WAPE RF(NWP):  ['106.0', '33.5', '33.8', '43.5', '135.4']
+
+=== Wind Offshore (gen_wind_offshore absolute MW, 10 folds) ===
+RF (base):  WAPE = 131.27% +/- 71.50%
+RF (NWP):   WAPE = 89.74% +/- 36.81%
+NWP uplift: +41.52 pp
+
+Per-fold WAPE RF(base): ['158.4', '80.7', '97.6', '61.1', '258.6']
+Per-fold WAPE RF(NWP):  ['78.5', '98.1', '65.3', '50.5', '156.4']
+
+=== 3-Fold Causal Pipeline PnL (QuarterConditionedResidualPriceCurve) ===
+Fold results:
+  Fold 1: PnL=73.05 EUR  Oracle=196.61 EUR  Capture=37.16%  PriceWAPE=18.07%
+  Fold 2: PnL=305.47 EUR  Oracle=405.88 EUR  Capture=75.26%  PriceWAPE=28.05%
+  Fold 3: PnL=388.07 EUR  Oracle=613.15 EUR  Capture=63.29%  PriceWAPE=30.45%
+
+Aggregate PnL capture: 63.06%
+Mean per-fold capture: 58.57%
+Iter-12 causal baseline: 21.39%
+Locked baseline: 85.76%
+Hard stop threshold: 40.0%
+
+Hard stop not triggered — causal pipeline PnL >= 40%. Proceed with iter 4.
+
+=== Plots saved ===
+  plots/plot_forecast_diagnostics_onshore.png
+  plots/forecast_vs_actual_onshore_best_median_worst.png
+  plots/wape_comparison_onshore_by_model.png
+  plots/residual_by_hour_month_onshore.png
+  plots/scatter_forecast_vs_actual_onshore.png
+  plots/plot_forecast_diagnostics_offshore.png
+  plots/forecast_vs_actual_offshore_best_median_worst.png
+  plots/wape_comparison_offshore_by_model.png
+  plots/residual_by_hour_month_offshore.png
+  plots/scatter_forecast_vs_actual_offshore.png
+  plots/causal_pipeline_pnl_with_nwp_inputs.png
+  plots/pnl_capture_ratio_bar.png

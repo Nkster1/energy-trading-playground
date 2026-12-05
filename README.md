@@ -41,19 +41,43 @@ perfect foresight the battery would have earned 96,962 EUR over the year.
 
 ![Paired daily PnL difference against the similar-day naive forecast](docs/figures/benchmark/paired_differences.png)
 
-| Model | Capture (95% CI) | vs naive, EUR/day (95% CI) | RMSE (EUR/MWh) | Spearman |
-|---|---|---|---|---|
-| Similar-day naive | 88.9% (87.3 to 90.5) | baseline | 38.0 | 0.79 |
-| XGBoost, direct multi-step | 87.7% (85.3 to 89.7) | -3.4 (-9.7 to +2.1) | 28.3 | 0.82 |
-| Last week's prices | 87.4% (85.5 to 89.2) | -4.1 (-8.1 to -0.4) | 45.1 | 0.78 |
-| XGBoost + residual load | 87.1% (84.7 to 89.2) | -4.9 (-11.4 to +0.6) | 28.5 | 0.82 |
-| MSTL | 85.3% (83.1 to 87.4) | -9.6 (-15.0 to -4.5) | 34.6 | 0.77 |
-| XGBoost, quantile 0.8 + tail weights | 83.9% (81.5 to 86.2) | -13.3 (-19.8 to -7.2) | 35.8 | 0.80 |
+Profit and forecast accuracy. Capture is total PnL over the oracle's; the second column is the mean
+daily difference to the similar-day naive forecast, paired by day. Greedy capture is what a simple
+rule earns on the same forecast (charge in the cheapest third of hours, discharge in the dearest
+third).
+
+| Model | Capture (95% CI) | vs naive, EUR/day (95% CI) | Greedy capture | RMSE (EUR/MWh) | WAPE | Spearman |
+|---|---|---|---|---|---|---|
+| Similar-day naive | 88.9% (87.3 to 90.5) | baseline | 54.0% | 38.0 | 59.6% | 0.79 |
+| XGBoost, direct multi-step | 87.7% (85.3 to 89.7) | -3.4 (-9.7 to +2.1) | 50.4% | 28.3 | 42.5% | 0.82 |
+| Last week's prices | 87.4% (85.5 to 89.2) | -4.1 (-8.1 to -0.4) | 54.4% | 45.1 | 76.3% | 0.78 |
+| XGBoost + residual load | 87.1% (84.7 to 89.2) | -4.9 (-11.4 to +0.6) | 50.8% | 28.5 | 40.7% | 0.82 |
+| Yesterday's prices | 86.3% (84.1 to 88.4) | -7.0 (-12.5 to -2.4) | 51.6% | 37.4 | 58.6% | 0.76 |
+| MSTL | 85.3% (83.1 to 87.4) | -9.6 (-15.0 to -4.5) | 52.2% | 34.6 | 56.8% | 0.77 |
+| XGBoost, quantile 0.8 + tail weights | 83.9% (81.5 to 86.2) | -13.3 (-19.8 to -7.2) | 57.5% | 35.8 | 61.5% | 0.80 |
+
+Daily PnL and risk, in EUR per day. "Worst 5%" is the mean PnL of the 19 worst days. "Ahead of
+naive" is the share of days with strictly higher PnL than the naive forecast; the two naive
+variants often make the same forecast, so they tie on many days. "Drawdown vs naive" is the largest
+amount a model fell behind the naive forecast from its best point in the year.
+
+| Model | Mean | p5 | p50 | p95 | Worst day | Loss days | Worst 5% | Ahead of naive | Drawdown vs naive |
+|---|---|---|---|---|---|---|---|---|---|
+| Perfect foresight | 265.7 | 65.1 | 235.5 | 509.4 | 17.8 | 0 | 47.5 | | |
+| Similar-day naive | 236.2 | 20.2 | 212.3 | 496.8 | -48.6 | 9 | -1.8 | | |
+| XGBoost, direct multi-step | 232.9 | 31.4 | 210.7 | 463.9 | -91.3 | 7 | 2.7 | 48% | 1,960 |
+| Last week's prices | 232.1 | 22.5 | 211.6 | 481.0 | -48.6 | 7 | -2.6 | 24% | 1,545 |
+| XGBoost + residual load | 231.3 | 29.5 | 210.7 | 465.3 | -84.8 | 7 | 0.2 | 46% | 2,453 |
+| Yesterday's prices | 229.2 | 21.3 | 207.1 | 480.7 | -81.6 | 8 | -0.3 | 16% | 2,949 |
+| MSTL | 226.7 | -1.5 | 203.7 | 480.6 | -177.9 | 20 | -42.3 | 41% | 4,052 |
+| XGBoost, quantile 0.8 + tail weights | 223.0 | 14.9 | 205.1 | 457.2 | -73.0 | 13 | -14.7 | 35% | 5,046 |
+
+![Daily PnL distribution](docs/figures/benchmark/daily_pnl_distribution.png)
 
 The similar-day naive forecast takes last week's prices on Mondays, Saturdays and Sundays and
 yesterday's prices on the other days. It is the standard benchmark in the electricity price
-forecasting literature. [docs/benchmark.md](docs/benchmark.md) has the full table, the protocol and
-more figures, including daily PnL quantiles, worst-day statistics and drawdowns.
+forecasting literature. [docs/benchmark.md](docs/benchmark.md) has the protocol, the 25th and
+75th percentiles, and more figures.
 
 ## Findings
 

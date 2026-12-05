@@ -1,21 +1,21 @@
-# Forecast, optimise, evaluate: battery arbitrage on the German day-ahead market
+# Battery arbitrage on the German day-ahead market
 
-A battery that trades the DE-LU day-ahead auction has to commit to an hourly schedule before it
-knows the prices. This repository builds the whole chain for that decision: probabilistic price
-forecasts, a mixed-integer dispatch model, stochastic and risk-averse variants of it, and a
-backtest that scores each forecast by the money a battery makes when it trades on it.
+A battery trading in the DE-LU day-ahead auction has to commit to an hourly schedule before it
+knows the prices. This repository covers that decision end to end. It forecasts prices (point,
+quantile and scenario forecasts), plans the schedule with a mixed-integer program, offers
+stochastic and risk-averse versions of that program, and backtests each forecast by how much money
+the battery makes when it trades on it.
 
-Over one year of daily refits, none of the forecasting models tested here makes more money than a
-naive forecast that copies prices from a similar earlier day. XGBoost has 25% lower RMSE and is
-statistically indistinguishable from it in profit. The rest of this page explains why, and what the
-result implies for where to spend modelling effort.
+The main finding is that over a year of daily refits, no model tested here earns more than a naive
+forecast that copies prices from a similar earlier day. XGBoost has 25% lower RMSE than that naive
+forecast, but the two earn the same within statistical noise.
 
 ## The decision problem
 
-Each day the battery chooses charge $u_h$ and discharge $v_h$ for every hour $h$ of the next day
-from a price forecast $\hat p$. With state of charge $e_h$, per-leg efficiencies
-$\eta^+ = \eta^- = \sqrt{0.9}$ and a binary $\delta_h$ that forbids charging and discharging in the
-same hour:
+Each day the battery picks how much to charge ($u_h$) and discharge ($v_h$) in every hour $h$ of
+the next day, based on a price forecast $\hat p$. The state of charge is $e_h$, charging and
+discharging each keep a share $\eta^+ = \eta^- = \sqrt{0.9}$ of the energy, and a binary $\delta_h$ stops the battery from
+charging and discharging in the same hour:
 
 $$
 \begin{aligned}
@@ -26,17 +26,18 @@ $$
 \end{aligned}
 $$
 
-The schedule is then paid at the cleared prices $p^{\ast}$, giving realised PnL
-$\Pi = \sum_h p^{\ast}_h (v_h - u_h)$. The same program solved on $p^{\ast}$ gives the oracle PnL $\Pi^{\ast}$,
-and a model's capture is $\sum_d \Pi_d / \sum_d \Pi^{\ast}_d$ over all days $d$. The model is solved with
-HiGHS through PyOptInterface; formulations for the stochastic and CVaR variants are in
+The schedule is then settled at the prices that actually cleared, $p^{\ast}$, which gives the
+realised PnL $\Pi = \sum_h p^{\ast}_h (v_h - u_h)$. Solving the same program on $p^{\ast}$ gives the
+oracle PnL $\Pi^{\ast}$. A model's capture is its total PnL over the oracle's,
+$\sum_d \Pi_d / \sum_d \Pi^{\ast}_d$, summed over days $d$. HiGHS solves the program through
+PyOptInterface. The stochastic and CVaR versions are written out in
 [docs/methodology.md](docs/methodology.md).
 
 ## Main result
 
-The benchmark covers 365 days (October 2024 to September 2025) for a 2 MWh / 1 MW battery with 90%
-round-trip efficiency. Every model is refit each day on the 365 days before the forecast origin.
-Perfect foresight earns 96,962 EUR over the year.
+The benchmark runs 365 days, October 2024 to September 2025, for a 2 MWh / 1 MW battery with 90%
+round-trip efficiency. Every model is retrained each day on the 365 days before the forecast. With
+perfect foresight the battery would have earned 96,962 EUR over the year.
 
 ![Paired daily PnL difference against the similar-day naive forecast](docs/figures/benchmark/paired_differences.png)
 
@@ -49,130 +50,136 @@ Perfect foresight earns 96,962 EUR over the year.
 | MSTL | 85.3% (83.1 to 87.4) | -9.6 (-15.0 to -4.5) | 34.6 | 0.77 |
 | XGBoost, quantile 0.8 + tail weights | 83.9% (81.5 to 86.2) | -13.3 (-19.8 to -7.2) | 35.8 | 0.80 |
 
-The similar-day naive forecast uses last week's prices on Monday, Saturday and Sunday and
-yesterday's prices otherwise, the standard benchmark in the electricity price forecasting
-literature. The full table, protocol and figures are in [docs/benchmark.md](docs/benchmark.md).
+The similar-day naive forecast takes last week's prices on Mondays, Saturdays and Sundays and
+yesterday's prices on the other days. It is the standard benchmark in the electricity price
+forecasting literature. [docs/benchmark.md](docs/benchmark.md) has the full table, the protocol and
+more figures.
 
-## What the year of data says
+## Findings
 
-### Forecast accuracy and decision quality disagree
+### Lower forecast error did not mean more profit
 
-XGBoost beats the naive forecast on RMSE, WAPE and rank correlation, and still earns 3.4 EUR/day
-less. The dispatch of a two-hour battery depends on a few order statistics of the price vector:
-which two or three hours are cheapest and which are dearest, and whether their spread covers the
-10% round-trip loss. Squared-error training rewards getting the level of every hour right and
-tends to pull the extremes towards the mean, and the extremes are what the optimiser acts on. This
-is the usual argument for decision-focused learning, which trains the forecast on the optimiser's
-regret, and the result here fits it.
+XGBoost beats the naive forecast on RMSE, WAPE and rank correlation and still earns 3.4 EUR/day
+less. A two-hour battery only acts on a few hours of each day: the two or three cheapest and the two
+or three dearest, and only if the spread between them covers the 10% round-trip loss. A model
+trained on squared error is rewarded for getting every hour's level right, and it tends to pull
+extreme prices towards the mean. Those extremes are exactly what the optimiser trades on. This is
+the standard case for decision-focused learning, where the forecast is trained on the optimiser's
+regret, and these results are consistent with it.
 
-The optimiser matters more than the choice between these forecasts. On the same naive forecast, a greedy rule that
-charges in the cheapest third of hours and discharges in the dearest third captures 54.0%; the
-MILP captures 88.9%.
+The optimiser matters more than the choice between these forecasts. On the same naive forecast, a
+greedy rule that charges in the cheapest third of hours and discharges in the dearest third captures
+54.0%, while the MILP captures 88.9%.
 
 ### Where the remaining money is
 
-The naive forecast leaves 10,737 EUR of the oracle's 96,962 EUR on the table. That loss is spread
-out: the worst 10 days account for 17% of it and the worst 37 days (10% of the year) for 41%. If an
-oracle told us each morning whether the naive forecast or XGBoost would do better, capture would
-rise from 88.9% to 92.9%. That is the ceiling for any forecast-combination scheme between these two.
+The naive forecast misses 10,737 EUR of the oracle's 96,962 EUR. The shortfall is spread across the
+year: the worst 10 days account for 17% of it, and the worst 37 days (a tenth of the year) for 41%.
+If we knew each morning whether the naive forecast or XGBoost would do better that day and used
+that one, capture would rise from 88.9% to 92.9%. That is the most that choosing between the two
+each day can gain.
 
-The loss is seasonal. From March to October XGBoost and the naive forecast are level (93.0% and
-92.2%); from November to February XGBoost drops to 71.8% against 79.2%.
+Most of the shortfall comes in winter. From March to October XGBoost and the naive forecast capture
+about the same (93.0% and 92.2%). From November to February XGBoost drops to 71.8% and the naive
+forecast to 79.2%.
 
 ![Capture by month](docs/figures/benchmark/monthly_capture.png)
 
-### When a stochastic program is worth solving
+### Stochastic programming adds nothing to this setup
 
-The repository solves scenario-based stochastic programs, but under the day-ahead setup above they
-cannot beat a deterministic solve on the mean forecast. The schedule $x = (u, v)$ is committed
-before prices are known, the feasible set $X$ does not depend on prices, and PnL is linear in $p$,
-so
+The repository can solve scenario-based stochastic programs, but in the day-ahead setup above they
+give the same schedule as a deterministic solve on the mean forecast. The schedule $x = (u, v)$ is
+fixed before prices are known, the constraints $X$ do not involve prices, and PnL is linear in $p$.
+So
 
 $$
-\arg\max_{x \in X} \mathbb{E}\big[p^\top A x\big] = \arg\max_{x \in X} \mathbb{E}[p]^\top A x .
+\arg\max_{x \in X} \mathbb{E}\big[p^\top A x\big] = \arg\max_{x \in X} \mathbb{E}[p]^\top A x ,
 $$
 
-The value of the stochastic solution is zero by construction, and a test checks the equivalence
-numerically. Scenarios change the decision only when one of these assumptions breaks: a risk
-measure (CVaR, implemented in the Rockafellar-Uryasev linear form), recourse in a later market
-(intraday trading after the day-ahead auction), or a decision that depends on the realised price
-(a bid curve). The scenario generators are a residual block bootstrap and an inverse-CDF sampler
-on quantile forecasts that draws whole historical rank vectors, an empirical copula that keeps the
-cross-hour dependence of forecast errors.
+and the value of the stochastic solution is zero. A unit test confirms this numerically. Scenarios
+start to change the decision once the model includes a risk measure (CVaR, implemented in the
+Rockafellar-Uryasev linear form), a later market to correct the position in (intraday trading), or
+bids whose volume depends on the clearing price (bid curves).
 
-## How the evaluation is built
+The scenarios come from two generators. One adds bootstrapped blocks of past forecast errors to the
+point forecast. The other samples from quantile forecasts by inverting each hour's distribution,
+using rank vectors from past days so that errors stay correlated across hours as they were
+historically (an empirical copula).
 
-A trading backtest is easy to get subtly wrong. The protocol in
-`src/energy_trading/evaluation/day_ahead_backtest.py` is built around what is known at bid time and
-around comparisons that hold up statistically.
+## How the evaluation works
 
-- Information set. The forecast origin is local midnight before the day being traded. Bids close
-  at 12:00 the day before, when every earlier day-ahead price is public but demand and generation
-  are only known up to the morning. Fundamental features are therefore lagged at least 37 hours.
-  A residual-load lag of 24 hours, which looks harmless, would leak the previous afternoon's
-  actuals.
-- Calendar. Days are Europe/Berlin calendar days, so the backtest handles 23-hour and 25-hour days
-  at the clock changes. The data is stored in UTC.
-- Inference. The oracle's daily PnL varies far more between days than models differ from each
-  other, so capture intervals overlap even when one model is clearly worse. Model comparisons
-  therefore use a paired bootstrap of daily PnL differences. For example, last week's prices and
-  the similar-day forecast have overlapping capture intervals (85.5 to 89.2% and 87.3 to 90.5%),
-  but the paired difference of -4.1 EUR/day has an interval of -8.1 to -0.4.
-- Dispatch checks. The tests pin every optimiser and PnL function to cases with a known answer
-  (`tests/test_dispatch_physics.py` and the optimiser tests). Flat prices must earn nothing from an
-  empty battery, and a perfect forecast must beat every heuristic. The stochastic program must
-  match mean-price dispatch, CVaR with zero weight must match the risk-neutral model, and a larger
-  CVaR weight must lower expected PnL while raising the worst case.
+The protocol lives in `src/energy_trading/evaluation/day_ahead_backtest.py`.
+
+Each forecast is made at local midnight before the traded day. Bids close at noon the day before,
+when all earlier day-ahead prices are public but demand and generation figures only run up to that
+morning. Features built from demand and generation therefore use lags of at least 37 hours. A
+24-hour lag on residual load looks harmless, but it would leak the previous afternoon's actuals.
+
+Days are Europe/Berlin calendar days, so the backtest has 23-hour and 25-hour days at the clock
+changes. The data itself is stored in UTC.
+
+The oracle's PnL varies much more from day to day than the models differ from each other. Capture
+intervals therefore overlap even when one model is clearly worse, so models are compared with a
+paired bootstrap on daily PnL differences. Last week's prices and the similar-day forecast are an
+example: their capture intervals overlap (85.5 to 89.2% and 87.3 to 90.5%), but the paired
+difference is -4.1 EUR/day with an interval of -8.1 to -0.4.
+
+Every optimiser and PnL function is tested on cases with a known answer, mainly in
+`tests/test_dispatch_physics.py`. Flat prices must earn nothing from an empty battery, and a perfect
+forecast must beat every heuristic. The stochastic program must match mean-price dispatch, CVaR with
+zero weight must match the risk-neutral model, and raising the CVaR weight must lower expected PnL
+and raise the worst case.
 
 ## Fundamental price modelling (experimental)
 
-`src/energy_trading/merit_order/` approaches the price from the supply side: forecast demand and
-renewable output, then map residual demand to a price through the merit order.
+`src/energy_trading/merit_order/` models the price from the supply side: forecast demand and
+renewable output, then map the residual demand to a price through the merit order. It contains:
 
-- A censoring diagnostic for generation data. For dispatchable plants we observe dispatch, not
-  available capacity, which shows up as utilisation that rises with price. Reported capacity turned
-  out to be unreliable for every technology except solar, so the component models predict absolute
-  MW.
-- Residual-demand price curves conditioned on the calendar quarter, an explicit supply stack, and a
-  layer for signed cross-border net positions from ENTSO-E.
-- Weather features from Open-Meteo forecasts, which cut the WAPE of onshore wind forecasts by 23.6
-  points and offshore by 41.5 points.
-- A classifier for price spikes relative to a rolling 90-day p90 threshold (XGBoost, AUROC 0.964,
-  average precision 0.736). Isotonic calibration lowers its Brier score from 0.127 to 0.051. A
-  scenario generator turns its probabilities into spike paths with persistence across hours.
+- A censoring diagnostic for generation data. For power plants that are dispatched on demand, the
+  data shows how much they ran, which depends on price, and says little about how much they could
+  have run. Reported capacity turned out to be unreliable for every technology except solar, so the
+  generation models predict MW directly.
+- Price curves that map residual demand to price for each calendar quarter, an explicit supply
+  stack, and cross-border net positions from ENTSO-E.
+- Weather features from Open-Meteo forecasts. They cut the WAPE of the onshore wind forecast by
+  23.6 points and the offshore one by 41.5 points.
+- A classifier for price spikes, defined as prices above the rolling 90-day 90th percentile.
+  XGBoost reaches an AUROC of 0.964 and average precision of 0.736, and isotonic calibration lowers
+  the Brier score from 0.127 to 0.051. A scenario generator turns its probabilities into spike paths
+  that persist across neighbouring hours.
 
-As a price forecast the supply-side model does not yet compete with direct models. The components
-are useful for explaining prices and for generating scenarios with realistic tails.
+As a price forecast, the supply-side model is still well behind the direct models. Its parts are
+useful for explaining prices and for generating scenarios with realistic spikes.
 
 ## How the research was run
 
-Most experiments in `experiments/` were run by coding agents (Claude Code and Codex) in a loop
+Coding agents (Claude Code and Codex) ran most experiments in `experiments/`, following a loop
 defined in [`autoresearch/`](autoresearch/). Each iteration takes a direction from a ranked
-backlog, writes one script, runs it, and logs the result against a locked baseline in
-`RESEARCH_LOG.md`. [`AGENTS.md`](AGENTS.md) holds the rules and the pitfalls found along the way,
-and [docs/findings.md](docs/findings.md) summarises each direction.
+backlog, writes one script, runs it, and logs the result against a fixed baseline in
+`RESEARCH_LOG.md`. [`AGENTS.md`](AGENTS.md) has the rules and the pitfalls found along the way, and
+[docs/findings.md](docs/findings.md) summarises each direction.
 
 ## Next steps
 
-The benchmark bounds what better day-ahead forecasting can earn: about 11% of oracle PnL in total,
-of which a forecast combination could recover at most 4 points. The larger opportunity is in the
-decisions the current setup leaves out.
+Better day-ahead forecasts can win back at most the 11% of oracle PnL that the naive forecast
+misses, and picking the better of naive and XGBoost each day would recover at most 4 points of it.
+The bigger gains are in decisions the current setup does not model.
 
-1. Move to 15-minute resolution (the day-ahead auction has cleared in quarter hours since 1 October
-   2025) and add the intraday auctions as a second stage. Day-ahead position first, intraday
-   re-optimisation as forecasts update: a two-stage stochastic program in which scenarios do change
-   the decision, because the intraday stage is recourse.
-2. Train the forecast on dispatch regret, or learn a daily combination of the naive forecast and
-   XGBoost. The hindsight ceiling for the combination is 92.9% capture.
-3. Replace the fixed day-ahead schedule with price-dependent bid curves derived from scenarios, and
-   run the CVaR variant on the benchmark with scenarios from the spike model.
-4. Repeat the benchmark for a four-hour battery, which depends on the ranking of more hours and
-   may separate the models more.
+1. Move to 15-minute prices (the day-ahead auction has cleared in quarter hours since 1 October
+   2025) and add the intraday auctions. The battery would take a day-ahead position and then adjust
+   it intraday as forecasts improve. That makes it a two-stage stochastic program, and the scenarios
+   start to matter because the intraday stage can correct the first decision.
+2. Train the forecast on dispatch regret, or learn which of the naive forecast and XGBoost to use
+   each day.
+3. Replace the fixed day-ahead schedule with bid curves built from scenarios, and run CVaR dispatch
+   on the benchmark with scenarios from the spike model.
+4. Repeat the benchmark for a four-hour battery. It trades on more hours of each day, so the
+   ranking of prices matters more and the models may separate.
 
 ## Running it
 
-Python 3.11. Market data is not committed; fetching it needs a free ENTSO-E Transparency Platform
-API key.
+Python 3.11. Market data is not in the repository. Downloading it needs a free API key for the
+ENTSO-E Transparency Platform.
 
 ```bash
 make install                      # .venv with requirements.txt
@@ -190,14 +197,14 @@ make benchmark                    # full year, all models, about 25 minutes on 9
 
 | Path | Contents |
 |---|---|
-| `src/energy_trading/forecast/` | Common forecaster interface; naive, MSTL, SARIMAX, Ridge, random forest and direct multi-step XGBoost (point and quantile); scenario generators and residual calibration |
-| `src/energy_trading/optimization/` | Deterministic MILP, non-anticipative stochastic program, CVaR |
+| `src/energy_trading/forecast/` | Forecaster interface; naive, MSTL, SARIMAX, Ridge, random forest and direct multi-step XGBoost (point and quantile); scenario generators |
+| `src/energy_trading/optimization/` | Deterministic MILP, stochastic program, CVaR |
 | `src/energy_trading/evaluation/` | Day-ahead backtest, PnL functions, bootstrap statistics, forecast metrics |
 | `src/energy_trading/merit_order/` | Supply stack, residual-demand price curves, cross-border flows, weather features, spike model |
 | `src/energy_trading/data/` | ENTSO-E download, cache and loaders |
-| `tests/` | About 300 unit tests, including the dispatch checks and the backtest protocol |
-| `examples/` | Benchmark runner and figures, demos |
-| `experiments/` | One script per research iteration with short result summaries |
+| `tests/` | About 300 unit tests |
+| `examples/` | Benchmark runner, figures, demos |
+| `experiments/` | One script per research iteration, with short result summaries |
 | `docs/` | Benchmark write-up, methodology, architecture, research notes |
 | `autoresearch/` | Prompts, research directions and log for the agent loop |
 
@@ -205,10 +212,9 @@ make benchmark                    # full year, all models, about 25 minutes on 9
 
 - One market, one year and one battery size.
 - Hourly prices only.
-- The battery is a price taker with perfect execution: no bid curves, fees, degradation costs,
-  imbalance settlement or intraday trading.
-- The XGBoost configuration was carried over from earlier research and not re-tuned for this
-  benchmark.
+- The battery is a price taker with perfect execution. Bid curves, fees, degradation, imbalance
+  costs and intraday trading are not modelled.
+- The XGBoost settings come from earlier research and were not re-tuned for this benchmark.
 
 ## License
 

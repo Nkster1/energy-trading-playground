@@ -140,7 +140,7 @@ def paired_differences(summary: pl.DataFrame) -> None:
         ax.text(max(r["vs_baseline_hi"], 0) + 0.4, i, f"{r['vs_baseline_eur_per_day']:+.1f}", va="center", fontsize=8.5, color=TEXT)
     ax.set_yticks(list(y), [LABELS[k] for k in s["model_key"]], color=TEXT, fontsize=9)
     ax.set_xlabel("Mean daily PnL difference vs similar-day naive (EUR/day, 95% paired bootstrap CI)", color=TEXT_2, fontsize=9)
-    _title(ax, "No model beats the similar-day naive forecast", "Paired by delivery day over 365 days. Points right of the dashed line would beat the baseline.")
+    _title(ax, "No model beats the similar-day naive forecast", "Paired by day over 365 days. Points right of the dashed line would beat the baseline.")
     fig.subplots_adjust(left=0.24, right=0.97, top=0.82, bottom=0.16)
     fig.savefig(OUT_DIR / "paired_differences.png", dpi=160)
     plt.close(fig)

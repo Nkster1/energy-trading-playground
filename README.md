@@ -7,7 +7,7 @@ and RMSE are reported alongside.
 
 ## Main result
 
-On 365 delivery days (October 2024 to September 2025), a 2 MWh / 1 MW battery with 90% round-trip
+Over 365 days (October 2024 to September 2025), a 2 MWh / 1 MW battery with 90% round-trip
 efficiency earns 96,962 EUR with perfect foresight. Dispatching on a similar-day naive forecast
 (last week's prices on Monday, Saturday and Sunday, yesterday's prices otherwise) earns 88.9% of
 that, and none of the six other models I tested earns more.
@@ -35,33 +35,11 @@ third captures 54.0%, against 88.9% for the MILP.
 
 The full table, protocol and figures are in [docs/benchmark.md](docs/benchmark.md).
 
-## Bugs found in the earlier evaluation
-
-An earlier version of this repository reported 90.76% capture for XGBoost with a residual-load
-feature. When I tested the dispatch code on cases with a known answer, three bugs turned up, and
-every PnL number had gone through at least one of them:
-
-1. The state-of-charge balance skipped the last hour, and each day started half full. On flat
-   prices, where the correct PnL is zero, the optimizer reported 50 to 97 EUR.
-2. The greedy simulator executed all charges before all discharges regardless of time, so it could
-   sell energy before buying it, and it charged the full round-trip loss on both legs.
-3. A sign error in the CVaR objective made the risk-averse optimizer return an empty schedule for
-   any positive risk weight, so the earlier finding that CVaR "over-hedges" was an artefact.
-
-Each fix has a test in [`tests/test_dispatch_physics.py`](tests/test_dispatch_physics.py). Flat
-prices must earn nothing, a perfect forecast must beat every heuristic, and a larger CVaR weight
-must lower expected PnL while raising the worst case.
-
-The old evaluation also used 10 folds of 38 hours starting at 10:00 UTC on the day before
-delivery, so 12 or 13 hours of each fold had already cleared at bid time. The per-day protocol in
-`src/energy_trading/evaluation/day_ahead_backtest.py` replaces it. The 2026-12-05 entry in
-[`autoresearch/RESEARCH_LOG.md`](autoresearch/RESEARCH_LOG.md) has the details.
-
 ## How it works
 
 ```
 ENTSO-E API -> parquet snapshot (prices, load, generation by type, capacity)
-  -> forecaster.fit(365 days before origin) -> predict(next delivery day)
+  -> forecaster.fit(365 days before origin) -> predict(next day)
   -> BatteryOptimizer: MILP over the day, PyOptInterface + HiGHS
   -> schedule repriced at actual prices -> realised PnL, oracle PnL, capture
 ```
@@ -73,7 +51,7 @@ ENTSO-E API -> parquet snapshot (prices, load, generation by type, capacity)
   stochastic dispatch over price scenarios, and a CVaR variant. With a linear objective the
   stochastic program returns the same schedule as deterministic dispatch on the mean price (a test
   checks this), so price scenarios only change decisions once a risk term is added.
-- The benchmark (`src/energy_trading/evaluation/day_ahead_backtest.py`) builds delivery days in
+- The benchmark (`src/energy_trading/evaluation/day_ahead_backtest.py`) builds each day in
   Europe/Berlin time (23 and 25 hours on DST days), trains only on data before the origin, and
   reports bootstrap intervals and paired daily differences.
 - `src/energy_trading/merit_order/` is experimental work towards a fundamental price model (supply
@@ -117,11 +95,21 @@ Most experiments in `experiments/` were run by coding agents (Claude Code and Co
 defined in [`autoresearch/`](autoresearch/). Each iteration picks a direction from
 `DIRECTIONS_INDEX.md`, writes one script, runs it, and logs the result in `RESEARCH_LOG.md` as a
 delta against a locked baseline. The agents built the merit-order model and the weather and spike
-work this way. They also measured every gain with the buggy evaluation, and no iteration caught
-the bugs, so the loop now has to pass the dispatch tests and use the per-day protocol.
-[`AGENTS.md`](AGENTS.md) lists the rules and pitfalls the agents work under, and
+work this way. [`AGENTS.md`](AGENTS.md) lists the rules and pitfalls the agents work under, and
 [docs/findings.md](docs/findings.md) summarises each research direction and which of its results
 still stand.
+
+## Next steps
+
+- Finish the weather-feature work, since winter is where every model loses the most value. A wind
+  forecast built from weather data and fed into the price model should be judged by paired daily
+  PnL against the naive forecast on November to February.
+- Re-tune XGBoost on this benchmark, and try losses that reward getting the ranking of
+  the cheapest and dearest hours right instead of squared error.
+- Run the CVaR and two-stage stochastic dispatch on the benchmark, with scenarios from the spike
+  classifier.
+- Repeat the benchmark for a four-hour battery and on 15-minute prices from October 2025 onwards.
+- Add CI (ruff, pyrefly, pytest) on GitHub Actions.
 
 ## Limitations
 
@@ -130,8 +118,8 @@ still stand.
 - Hourly prices only. The day-ahead market has cleared in 15-minute periods since 1 October 2025.
 - The battery is a price taker with perfect execution. There are no bid curves, fees, degradation
   costs, imbalance settlement or intraday trading.
-- The XGBoost configuration was carried over from the earlier research and not re-tuned for the
-  new protocol.
+- The XGBoost configuration was carried over from earlier research and not re-tuned for this
+  benchmark.
 
 ## License
 

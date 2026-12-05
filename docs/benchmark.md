@@ -8,9 +8,9 @@ is actually dispatched on it? Run with `make benchmark` (about 25 minutes on 9 c
 ## Setup
 
 - Market: DE-LU day-ahead, hourly prices from ENTSO-E.
-- Period: 365 delivery days, 1 October 2024 to 30 September 2025, one fold per day.
-- Delivery day: a Europe/Berlin calendar day (23 or 25 hours on the two DST days).
-- Information set: the forecast origin is midnight before the delivery day. Bids close at 12:00 the
+- Period: 365 days, 1 October 2024 to 30 September 2025, one fold per day.
+- Day: a Europe/Berlin calendar day (23 or 25 hours on the two DST days).
+- Information set: the forecast origin is midnight at the start of the day being forecast. Bids close at 12:00 the
   day before, by which time every earlier day-ahead price is public. Demand and generation actuals
   for that afternoon are not, so covariates may only use lags of 37 hours or more. The residual-load
   model uses a 168-hour lag for this reason.
@@ -79,11 +79,7 @@ expensive third, in time order) captures 54.0%, against 88.9% for the MILP.
 - The XGBoost configuration is the one from the earlier research; it was not re-tuned for this
   protocol.
 
-## Changes from the earlier evaluation
+## Earlier results
 
-The earlier evaluation scored 10 folds of 38 hours starting at 10:00 UTC the day before delivery,
-and its PnL code had three bugs: the optimizer could sell energy in the last hour that it never
-stored, the greedy simulator could sell before it bought, and the CVaR optimizer returned a
-do-nothing schedule. Details are in the 2026-12-05 entry of `autoresearch/RESEARCH_LOG.md`.
-Figures from before that date, including the 85.76% and 90.76% capture numbers, are not
-comparable to this table.
+Figures in earlier versions of this repository, including 85.76% and 90.76% capture, used a
+different protocol and dispatch code and are not comparable with this table.

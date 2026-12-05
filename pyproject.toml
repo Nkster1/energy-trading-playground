@@ -177,6 +177,9 @@ exclude = [
 python-version = "3.11"
 type-checking-mode = "standard"  # can be "off", "basic", "standard", or "strict"
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
 [tool.coverage.run]
 source_pkgs = ["energy_trading", "tests"]
 branch = true

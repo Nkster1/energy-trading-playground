@@ -3,7 +3,7 @@ PIP := .venv/bin/pip
 PYTEST := .venv/bin/pytest
 RUFF := .venv/bin/ruff
 
-.PHONY: help venv install test test-file lint fix format example backtest storage-demo portfolio-demo fetch-entsoe clean-pyc
+.PHONY: help venv install test test-file lint fix format example forecast-eval benchmark backtest storage-demo portfolio-demo fetch-entsoe clean-pyc
 
 help:
 	@echo "Available targets:"
@@ -15,6 +15,8 @@ help:
 	@echo "  make fix             Run ruff check --fix"
 	@echo "  make format          Run ruff format"
 	@echo "  make example         Run optimization e2e example"
+	@echo "  make forecast-eval   Run walk-forward forecast-only evaluation"
+	@echo "  make benchmark       Run the canonical day-ahead benchmark (12 months, all models)"
 	@echo "  make backtest        Run walk-forward forecast/PnL backtest"
 	@echo "  make storage-demo    Run optimization with CSV storage/plots"
 	@echo "  make portfolio-demo  Run multi-battery portfolio demo"
@@ -49,6 +51,12 @@ format:
 example:
 	$(PYTHON) examples/run_optimization_e2e.py
 
+forecast-eval:
+	$(PYTHON) examples/run_forecast_evaluation.py --evaluation-days 30 --train-days 90
+
+benchmark:
+	$(PYTHON) examples/run_benchmark.py
+
 backtest:
 	$(PYTHON) examples/run_walk_forward_backtest.py
 
@@ -63,4 +71,3 @@ fetch-entsoe:
 
 clean-pyc:
 	find . -type d -name __pycache__ -prune -exec rm -rf {} +
-
